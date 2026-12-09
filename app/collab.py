@@ -873,8 +873,11 @@ def dispatch(task_id: str, capability: str | None = None, ai_id: str | None = No
         _event("escalate", from_ai="dispatcher", task_id=task_id,
                payload={"reason": "无可用 AI"}, user_id=uid)
         return {"ok": False, "error": "无可用 AI，已升级"}
+    # claimed_at 必须随派单清空（t-20261209-ee374c）：卡回到 dispatched 即无人认领；
+    # 不清会让 timeout_sweep 用旧 claimed_at 误判超时，看板也把已改派的卡显示为有人认领。
     _exec("""update mem.collab_task set state='dispatched', ai_id=%s, attempt=%s,
-            fail_code='', fail_msg='', heartbeat_at=null, updated_at=now()
+            fail_code='', fail_msg='', heartbeat_at=null, claimed_at=null,
+            updated_at=now()
             where user_id=%s and id=%s""", (ai["id"], nxt, uid, task_id))
     _event("dispatch", from_ai="dispatcher", to_ai=ai["id"], task_id=task_id,
            payload={"capability": cap, "attempt": nxt, "want_model": str(t.get("want_model") or ""),
@@ -1344,7 +1347,7 @@ def _fail_task(t: dict[str, Any], code: str, msg: str,
         ai = _pick_ai(cap, exclude={old_ai}, user_id=uid)
         if ai:
             _exec("""update mem.collab_task set state='dispatched', ai_id=%s,
-                     heartbeat_at=null, updated_at=now()
+                     heartbeat_at=null, claimed_at=null, updated_at=now()
                    where user_id=%s and id=%s""", (ai["id"], uid, t["id"]))
             _run_log(t["id"], "reassign", ai_id=old_ai, state_before="pending",
                      state_after="dispatched",
@@ -1362,7 +1365,8 @@ def _fail_task(t: dict[str, Any], code: str, msg: str,
         ai = _pick_ai(cap, exclude={old_ai}, user_id=uid)
         if ai:
             _exec("""update mem.collab_task set state='dispatched', ai_id=%s, attempt=%s,
-                    fail_code=%s, fail_msg=%s, heartbeat_at=null, updated_at=now()
+                    fail_code=%s, fail_msg=%s, heartbeat_at=null, claimed_at=null,
+                    updated_at=now()
                     where user_id=%s and id=%s""", (ai["id"], nxt, code, (msg or "")[:300], uid, t["id"]))
             _run_log(t["id"], "reassign", ai_id=old_ai, state_before=str(t.get("state") or ""),
                      state_after="dispatched", note=msg, user_id=uid)
