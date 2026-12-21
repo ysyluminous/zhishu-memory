@@ -30,7 +30,7 @@ from urllib.request import Request as UrlRequest, urlopen
 
 from starlette.requests import Request
 
-from . import llm_config, team_crew
+from . import llm_config, team_crew, team_ws
 from .config import DEFAULT_USER, MEM_DSN
 from .console import _conn, _one, _rows
 from .json_out import SafeJSONResponse as JSONResponse
@@ -190,7 +190,15 @@ def message_insert(room_id: str, user_id: str, sender: str, kind: str,
             row = cur.fetchone()
     _exec("update mem.team_room set updated_at=now() where user_id=%s and id=%s",
           (user_id, room_id))
-    return {"id": int(row[0]), "ts": row[1].isoformat() if row[1] else ""}
+    out = {"id": int(row[0]), "ts": row[1].isoformat() if row[1] else ""}
+    # WS 广播收口在此：human/AI/system 所有写入都经过 message_insert。
+    try:
+        team_ws.broadcast_message(room_id, {
+            "id": out["id"], "sender": sender[:60], "kind": kind,
+            "body": body, "task_id": task_id, "ts": out["ts"]})
+    except Exception:  # noqa: BLE001 —— 广播失败不许拖垮落库
+        log.exception("team ws broadcast failed room=%s", room_id)
+    return out
 
 
 def message_list(room_id: str, user_id: str, after_id: int = 0,
@@ -1467,6 +1475,14 @@ def register_team(mcp) -> None:
             log.exception("task cancel failed")
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
 
+    async def team_ws_ticket(request: Request) -> JSONResponse:
+        """WS 换票：浏览器（wintool WebView）不能自定义 header，Rust 侧拿
+        x-api-key 调这里换一次性 ticket，把 path 拼到自己的 mem base 后给前端直连。"""
+        tok = team_ws.issue_ticket()
+        path = f"/console/api/team/ws?room={DEFAULT_ROOM}&ticket={tok}"
+        return JSONResponse({"ok": True, "ticket": tok, "path": path,
+                             "expires_in": team_ws.TICKET_TTL_SEC})
+
     mcp.custom_route("/console/api/team/status", methods=["GET"])(team_status)
     mcp.custom_route("/console/api/team/query", methods=["GET"])(team_query_api)
     mcp.custom_route("/console/api/team/post/detail", methods=["GET"])(team_post_detail_api)
@@ -1477,6 +1493,7 @@ def register_team(mcp) -> None:
     mcp.custom_route("/console/api/team/node/run", methods=["POST"])(team_node_run)
     mcp.custom_route("/console/api/team/task/advance", methods=["POST"])(team_advance)
     mcp.custom_route("/console/api/team/flows", methods=["GET"])(team_flows)
+    mcp.custom_route("/console/api/team/ws/ticket", methods=["POST"])(team_ws_ticket)
     mcp.custom_route("/console/api/team/crews", methods=["GET"])(team_crews)
     mcp.custom_route("/console/api/team/flow/cancel", methods=["POST"])(team_flow_cancel)
     mcp.custom_route("/console/api/team/task/cancel", methods=["POST"])(team_task_cancel)

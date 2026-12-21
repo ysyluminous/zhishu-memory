@@ -1,0 +1,206 @@
+"""团队房间 WebSocket（P2 · t-20261221-aa2079）。
+
+目标：群聊消息写入即广播到房间订阅者；断线用既有 HTTP after=<id> 补偿对账，
+保证不漏不重。广播收口在 `team_engine.message_insert` 一处（human/AI/system 全覆盖）。
+
+三个必须知道的坑（2026-12-21 侦察实测）：
+1. `ConsoleAuthMiddleware` 是 `BaseHTTPMiddleware`，Starlette 对 websocket scope
+   直接透传，**不执行 dispatch** —— `/console/api/team/ws` 会绕过登录门，
+   所以 handler 内部必须自验凭据（复用 console_auth 同口径：owner x-api-key /
+   登录 cookie / x-review-token）。
+2. `mcp.custom_route` 只支持 HTTP Route（FastMCP transport 层限制）；WS 路由挂在
+   `run.py` 的 `app.router.routes.append(WebSocketRoute(...))`。
+3. `message_insert` 会被 boss/worker 线程池并发调用，连接表与事件循环之间必须
+   走「进程内锁 + run_coroutine_threadsafe」，不能跨线程直接 await。
+
+浏览器（wintool WebView）无法自定义 header，故另有一次性 ticket 通道：
+Rust 用 x-api-key 调 `/console/api/team/ws/ticket` 换票，前端拿 url 直连。
+ticket 只存在本进程内存、一次性、10 分钟过期 —— prod 双副本共享需要 sticky
+或外部存储，方案见状态文档（本轮本地单副本联调不受影响）。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import secrets
+import threading
+import time
+from collections import defaultdict
+
+from starlette.routing import WebSocketRoute
+from starlette.websockets import WebSocket, WebSocketDisconnect
+
+from . import console_auth
+from .config import DEFAULT_USER
+
+
+class _HeaderView:
+    """websocket scope 的 Request 视图：让 console_auth 的既有校验函数照常用。
+
+    原因：`starlette.requests.Request(scope)` 断言 `scope["type"] == "http"`，
+    websocket 连接不能构造它。这里只补上校验真正用到的 `headers`/`cookies`
+    （键已小写，与 Starlette Headers.get 的大小写不敏感语义一致）。
+    """
+
+    def __init__(self, scope: dict) -> None:
+        self.headers: dict[str, str] = {
+            k.decode("latin-1").lower(): v.decode("latin-1")
+            for k, v in (scope.get("headers") or [])
+        }
+        cookie = self.headers.get("cookie") or ""
+        self.cookies: dict[str, str] = {}
+        for part in cookie.split(";"):
+            if "=" in part:
+                name, _, val = part.partition("=")
+                self.cookies[name.strip()] = val.strip()
+
+log = logging.getLogger("dsh-zhishu-memory.team_ws")
+
+WS_PATH = "/console/api/team/ws"
+TICKET_TTL_SEC = 600
+DEFAULT_ROOM = "team-default"
+
+_lock = threading.RLock()
+_conns: dict[str, set[WebSocket]] = defaultdict(set)
+_loop: asyncio.AbstractEventLoop | None = None
+_tickets: dict[str, float] = {}          # token -> 过期时间戳
+
+
+# ── ticket（浏览器无自定义 header 的替代通道）────────────────────────────────
+
+def issue_ticket(user_id: str = DEFAULT_USER) -> str:
+    """发一张一次性连接票（供 wintool Rust 转发给 WebView）。"""
+    tok = "tkt-" + secrets.token_urlsafe(24)
+    with _lock:
+        _tickets[tok] = time.time() + TICKET_TTL_SEC
+    return tok
+
+
+def _take_ticket(tok: str) -> str:
+    """验证并销毁（一次性，防重放）。返回 user_id 或空串。"""
+    if not tok:
+        return ""
+    with _lock:
+        exp = _tickets.pop(tok, None)
+    if not exp or exp < time.time():
+        return ""
+    return DEFAULT_USER
+
+
+def sweep_tickets() -> int:
+    now = time.time()
+    with _lock:
+        dead = [k for k, v in _tickets.items() if v < now]
+        for k in dead:
+            _tickets.pop(k, None)
+    return len(dead)
+
+
+# ── 帧与鉴权 ────────────────────────────────────────────────────────────────
+
+def _query(scope: dict) -> dict[str, str]:
+    raw = (scope.get("query_string") or b"").decode("utf-8", "replace")
+    out: dict[str, str] = {}
+    for part in raw.split("&"):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            out[k] = v
+    return out
+
+
+def _authenticate(scope: dict, uid_by_ticket: str) -> bool:
+    """复用 console_auth 同口径；ticket 只是没有 header 时的等价物。"""
+    req = _HeaderView(scope)
+    try:
+        if console_auth.token_ok(req) or console_auth.session_from_request(req):
+            return True
+    except Exception:  # noqa: BLE001 —— 校验异常按拒绝处理
+        log.exception("ws header auth error")
+    try:
+        if console_auth.api_key_owner(req):
+            return True
+    except Exception:  # noqa: BLE001
+        log.exception("ws api_key_owner error")
+    return bool(uid_by_ticket)
+
+
+async def _send(ws: WebSocket, payload: dict) -> None:
+    try:
+        await ws.send_json(payload)
+    except Exception:  # noqa: BLE001 —— 发送失败即视为断开，由 finally 清理
+        pass
+
+
+# ── 广播（线程安全，供 message_insert 调用）─────────────────────────────────
+
+def publish(room_id: str, payload: dict) -> int:
+    """把一帧广播给该房间所有连接；返回目标数（0=没人在听，属正常）。"""
+    with _lock:
+        targets = list(_conns.get(room_id, ()))
+        loop = _loop
+    if not targets or loop is None:
+        return 0
+    for ws in targets:
+        try:
+            asyncio.run_coroutine_threadsafe(_send(ws, payload), loop)
+        except Exception:  # noqa: BLE001
+            log.exception("ws publish schedule failed room=%s", room_id)
+    return len(targets)
+
+
+def broadcast_message(room_id: str, msg: dict) -> int:
+    """对外统一入口：所有 team_message 行写入后调用。"""
+    return publish(room_id, {"type": "team.message", "msg": msg})
+
+
+def conn_stats() -> dict[str, int]:
+    with _lock:
+        return {room: len(s) for room, s in _conns.items()}
+
+
+# ── handler ─────────────────────────────────────────────────────────────────
+
+async def _handler(ws: WebSocket) -> None:
+    scope = ws.scope
+    q = _query(scope)
+    uid = _take_ticket(str(q.get("ticket") or ""))
+    if not _authenticate(scope, uid):
+        log.info("ws rejected: no credentials room_query=%s",
+                 str(q.get("room") or ""))
+        await ws.close(code=4401, reason="unauthorized")
+        return
+    room = (q.get("room") or DEFAULT_ROOM).strip()[:60] or DEFAULT_ROOM
+    await ws.accept()
+    global _loop
+    _loop = asyncio.get_running_loop()
+    with _lock:
+        _conns[room].add(ws)
+    await ws.send_json({"type": "hello", "room": room,
+                        "server_time": int(time.time()),
+                        "heartbeat_sec": 30})
+    log.info("ws connected room=%s conns=%d", room, len(_conns[room]))
+    try:
+        while True:
+            raw = await ws.receive_text()
+            frame = json.loads(raw) if raw else {}
+            typ = str(frame.get("type") or "")
+            if typ == "ping":
+                await ws.send_json({"type": "pong"})
+            elif typ == "after":
+                # 对账由客户端走 HTTP GET /team/messages?after=<id>；这里只回执。
+                await ws.send_json({"type": "acked", "after": frame.get("id")})
+            # 其它帧忽略（不发错误帧，避免客户端解析分支膨胀）
+    except WebSocketDisconnect:
+        pass
+    except Exception:  # noqa: BLE001
+        log.exception("ws handler error room=%s", room)
+    finally:
+        with _lock:
+            _conns[room].discard(ws)
+        log.info("ws closed room=%s conns=%d", room, len(_conns.get(room, ())))
+
+
+def register(app) -> None:  # noqa: ANN001
+    """挂 WS 路由（在 run.py 建好 mcp.http_app() 之后调用）。"""
+    app.router.routes.append(WebSocketRoute(WS_PATH, _handler))

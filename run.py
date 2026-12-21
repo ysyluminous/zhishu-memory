@@ -30,6 +30,11 @@ else:
         _IDLE = None
 
 app = mcp.http_app(path="/mcp", stateless_http=_STATELESS, session_idle_timeout=_IDLE)
+# 团队房间 WebSocket（P2 / t-20261221-aa2079）：FastMCP custom_route 只支持 HTTP，
+# 故 WS 直接挂 Starlette router；鉴权在 handler 内复用 console_auth 自验。
+from app import team_ws as _team_ws  # noqa: E402
+
+_team_ws.register(app)
 # 管理面登录门（2026-11-28 用户定）：一处拦住全部 /console/api/*，
 # 逐条给端点加鉴权迟早漏一条，所以走中间件。/mcp 与 /api/* 仍走各自 api key。
 app.add_middleware(ConsoleAuthMiddleware)
