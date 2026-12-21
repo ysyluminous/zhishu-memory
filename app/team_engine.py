@@ -23,13 +23,14 @@ import os
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.request import Request as UrlRequest, urlopen
 
 from starlette.requests import Request
 
-from . import llm_config
+from . import llm_config, team_crew
 from .config import DEFAULT_USER, MEM_DSN
 from .console import _conn, _one, _rows
 from .json_out import SafeJSONResponse as JSONResponse
@@ -621,9 +622,10 @@ _BRIEF_SYSTEM = (
     "不要编造用户没提的事实，保持中文。")
 
 
-def _make_brief(goal: str) -> dict[str, Any]:
+def _make_brief(goal: str, ctx: str = "") -> dict[str, Any]:
     try:
-        obj = _pick_json(_chat(_BRIEF_SYSTEM, goal, max_tokens=2000)) or {}
+        user = f"{ctx}\n\n{goal}" if ctx.strip() else goal
+        obj = _pick_json(_chat(_BRIEF_SYSTEM, user, max_tokens=2000)) or {}
     except Exception:  # noqa: BLE001
         obj = {}
     brief = {
@@ -684,11 +686,17 @@ def _match_assignee(name: str, user_id: str) -> tuple[str, str]:
     return "", ""
 
 
-def spawn_task_flow(room_id: str, user_id: str, goal: str, title: str) -> dict[str, Any]:
-    """建主任务 → LLM 拆 DAG 子卡 → 依赖边 → 就绪节点派单 → 群聊回执。"""
+def spawn_task_flow(room_id: str, user_id: str, goal: str, title: str,
+                    sender: str = "", ctx: str = "") -> dict[str, Any]:
+    """建主任务 → LLM 拆 DAG 子卡 → 依赖边 → 就绪节点派单 → 群聊回执。
+
+    sender/ctx：接待 boss 员工的花名与自有上下文（多老大并行时各记各的，
+    不串味）；缺省沿用 MANAGER_NAME，老调用方行为不变。
+    """
     from .collab import rel_link, task_create, dispatch, _event  # 局部导入避免循环
 
-    brief = _make_brief(goal)
+    who = (sender or "").strip() or MANAGER_NAME
+    brief = _make_brief(goal, ctx)
     main = task_create(title=title[:200], kind="task", requirement=goal,
                        brief=brief, template="v1", user_id=user_id)
     main_id = str(main["id"])
@@ -698,7 +706,9 @@ def spawn_task_flow(room_id: str, user_id: str, goal: str, title: str) -> dict[s
         # 计划契约是 JSON 数组，必须用 _pick_array：_pick_json 只抽对象，
         # 用在数组上会永远落空 → 拆节点静默退化成单节点。
         arr = _pick_array(_chat(_PLAN_SYSTEM,
-                                 f"候选：{_candidate_names(user_id)}\n\n任务：{title}\n{goal}",
+                                 f"候选：{_candidate_names(user_id)}\n\n"
+                                 f"你自己的历史工作记录：\n{ctx or '（无）'}\n\n"
+                                 f"任务：{title}\n{goal}",
                                  max_tokens=2400)) or []
         if isinstance(arr, list):
             nodes_raw = [x for x in arr if isinstance(x, dict)][:8]
@@ -741,15 +751,16 @@ def spawn_task_flow(room_id: str, user_id: str, goal: str, title: str) -> dict[s
                     dispatched.append(str(r.get("ai_id") or ""))
             except Exception:  # noqa: BLE001
                 log.exception("dispatch failed %s", m["id"])
-    _event("note", from_ai=MANAGER_NAME, task_id=main_id,
+    _event("note", from_ai=who, task_id=main_id,
            payload={"kind": "team.spawn", "nodes": len(made),
                     "dispatched": dispatched}, user_id=user_id)
 
     ack = (f"收到。「{title}」已建卡 {main_id}，拆成 {len(made)} 个节点："
            + "；".join(f"{x['title']}→{x['assignee'] or '自动选'}" for x in made[:8])
            + (f"。已派 {len(dispatched)} 个。" if dispatched else "。"))
-    message_insert(room_id, user_id, MANAGER_NAME, "ai", ack, task_id=main_id)
-    return {"ok": True, "created": main_id, "nodes": made, "dispatched": dispatched}
+    message_insert(room_id, user_id, who, "ai", ack, task_id=main_id)
+    return {"ok": True, "created": main_id, "nodes": made, "dispatched": dispatched,
+            "sender": who}
 
 
 def advance(main_id: str, user_id: str | None = None) -> dict[str, Any]:
@@ -886,6 +897,230 @@ def run_node(task_id: str, user_id: str | None = None,
             "head": head, "finish": fin}
 
 
+# ── 多老大并行接待（2026-12-21 P1）──────────────────────────────────────────
+#
+# 用户口径：岗位（mem.post）是模板，员工（mem.team_crew）是岗位下的实例
+# （总裁1号/总裁2号…）；一条消息一个 boss 员工接待，多条消息并行；
+# 没有空闲 boss 就按需新建（有上限），流程进 team_flow 队列排队。
+# 打断：每条流程独立，可单独取消；不再存在全局 busy 把后续消息堵死。
+
+TEAM_BOSS_CONCURRENCY = max(1, int(os.getenv("TEAM_BOSS_CONCURRENCY") or "4"))
+TEAM_WORKER_CONCURRENCY = max(1, int(os.getenv("TEAM_WORKER_CONCURRENCY") or "6"))
+TEAM_LOOP_SEC = max(1, int(os.getenv("TEAM_LOOP_SEC") or "2"))
+
+_pools_lock = threading.Lock()
+_boss_pool: ThreadPoolExecutor | None = None
+_worker_pool: ThreadPoolExecutor | None = None
+_inflight: set[str] = set()
+_inflight_lock = threading.Lock()
+
+
+def _get_boss_pool() -> ThreadPoolExecutor:
+    global _boss_pool
+    with _pools_lock:
+        if _boss_pool is None:
+            _boss_pool = ThreadPoolExecutor(max_workers=TEAM_BOSS_CONCURRENCY,
+                                             thread_name_prefix="team-boss")
+        return _boss_pool
+
+
+def _get_worker_pool() -> ThreadPoolExecutor:
+    global _worker_pool
+    with _pools_lock:
+        if _worker_pool is None:
+            _worker_pool = ThreadPoolExecutor(max_workers=TEAM_WORKER_CONCURRENCY,
+                                              thread_name_prefix="team-worker")
+        return _worker_pool
+
+
+def _bind_worker_crew(task_id: str, user_id: str) -> dict[str, Any] | None:
+    """给子卡分配一名执行员工（岗位名下复用/新建）。失败返回 None（不阻塞执行）。"""
+    uid = user_id or DEFAULT_USER
+    t = _one("select id, title, want_post, crew_id from mem.collab_task "
+             "where user_id=%s and id=%s", (uid, task_id))
+    if not t or str(t.get("crew_id") or ""):
+        return None
+    wp = str(t.get("want_post") or "").strip()
+    if not wp:
+        return None
+    crew = team_crew.acquire(uid, wp, team_crew.ROLE_WORKER, flow_id="", allow_create=True)
+    if not crew:
+        log.warning("no worker crew available for %s, fallback to plain ai", wp)
+        return None
+    n = _exec("update mem.collab_task set crew_id=%s, ai_id=%s "
+              "where user_id=%s and id=%s and crew_id=''",
+              (str(crew["id"]), str(crew.get("ai_id") or ""), uid, task_id))
+    if int(n or 0) != 1:
+        team_crew.release(str(crew["id"]), user_id=uid)
+        return None
+    team_crew.ctx_append(str(crew["id"]), f"接到节点「{str(t.get('title') or '')}」", user_id=uid)
+    return crew
+
+
+def _execute_node(task_id: str, user_id: str = "") -> dict[str, Any]:
+    """执行一张子卡：绑定/释放本轮执行员工，其余交给 run_node。"""
+    uid = user_id or DEFAULT_USER
+    crew = _bind_worker_crew(task_id, uid)
+    try:
+        return run_node(task_id, uid)
+    finally:
+        if crew:
+            team_crew.release(str(crew["id"]), main_card=task_id, user_id=uid)
+
+
+def run_flow(flow_id: str, user_id: str = "") -> dict[str, Any]:
+    """一条接待流程：占一名 boss 员工 → 判定意图 → chat 答复 / task 建卡拆 DAG。
+
+    原子点：acquire（抢 idle 员工）+ flow_start（queued→running），
+    抢不到员工说明池满，流程留在 queued，下一轮再试——队列语义。
+    """
+    uid = user_id or DEFAULT_USER
+    flow = team_crew.flow_get(flow_id, uid)
+    if not flow:
+        return {"ok": False, "error": "流程不存在"}
+    if str(flow.get("state") or "") != "queued":
+        return {"ok": False, "error": f"流程状态={flow.get('state')}，不可接待"}
+    crew = team_crew.acquire(uid, "", team_crew.ROLE_BOSS, flow_id)
+    if not crew:
+        return {"ok": False, "pending": True, "error": "boss 池已满，留队重试"}
+    if not team_crew.flow_start(flow_id, str(crew["id"]), uid):
+        team_crew.release(str(crew["id"]), user_id=uid)
+        return {"ok": False, "error": "流程状态已被改，放弃本轮"}
+    room = str(flow.get("room_id") or DEFAULT_ROOM)
+    msg_id = int(flow.get("msg_id") or 0)
+    src = _one("select body from mem.team_message where user_id=%s and id=%s",
+               (uid, msg_id)) if msg_id else None
+    text = str((src or {}).get("body") or "")
+    main_card = ""
+    title = ""
+    try:
+        recent = _recent(room, uid)
+        ctx = team_crew.ctx_block(str(crew["id"]), uid)
+        try:
+            intent, reply, title = _judge(recent, text)
+        except Exception as exc:  # noqa: BLE001 —— 通道异常降级为「已收到」
+            log.exception("flow judge failed %s", flow_id)
+            intent, reply = "chat", f"收到。（智能判定暂不可用：{exc}）"
+        if intent == "task":
+            f = spawn_task_flow(room, uid, text, title or text[:40],
+                                sender=str(crew.get("label") or MANAGER_NAME), ctx=ctx)
+            main_card = str(f.get("created") or "")
+            team_crew.flow_finish(flow_id, "task", title, main_card, "done", user_id=uid)
+        else:
+            message_insert(room, uid, str(crew.get("label") or MANAGER_NAME), "ai",
+                           reply or "收到。有具体目标随时说，我来拆解推进。")
+            team_crew.flow_finish(flow_id, "chat", "", "", "done", user_id=uid)
+        team_crew.ctx_append(str(crew["id"]),
+                             f"接待「{text[:160]}」→ {intent}"
+                             + (f"｜建卡 {main_card}" if main_card else ""), user_id=uid)
+        log.info("flow done %s crew=%s intent=%s main=%s", flow_id,
+                 crew.get("label"), intent, main_card or "-")
+        return {"ok": True, "flow": flow_id, "crew": str(crew.get("label") or ""),
+                "intent": intent, "main_card": main_card}
+    except Exception as exc:  # noqa: BLE001
+        log.exception("flow failed %s", flow_id)
+        team_crew.flow_finish(flow_id, "failed", title, main_card, "failed",
+                              error=str(exc), user_id=uid)
+        return {"ok": False, "flow": flow_id, "error": str(exc)}
+    finally:
+        team_crew.release(str(crew["id"]), main_card=main_card, user_id=uid)
+
+
+def scheduler_tick(user_id: str = "") -> dict[str, Any]:
+    """一轮调度：把排队流程丢进 boss 池；把已派发子卡并发丢进 worker 池。"""
+    uid = user_id or DEFAULT_USER
+    out: dict[str, Any] = {"flows": [], "ran": []}
+    for fid in team_crew.queued_ids(uid, limit=20):
+        try:
+            _get_boss_pool().submit(run_flow, fid, uid)
+            out["flows"].append(fid)
+        except Exception:  # noqa: BLE001
+            log.exception("submit flow failed %s", fid)
+    subs = _rows(
+        """select t.id, t.parent_card from mem.collab_task t
+             join (select distinct task_id as pid from mem.team_message
+                    where task_id <> '') m on m.pid = t.parent_card
+            where t.user_id=%s and t.state='dispatched'
+              and t.title not like '【验收打回】%%'
+            order by t.created_at limit 40""",
+        (uid,),
+    )
+    for s in subs:
+        tid = str(s["id"])
+        with _inflight_lock:
+            if tid in _inflight:
+                continue
+            _inflight.add(tid)
+        try:
+            _get_worker_pool().submit(_worker_job, tid, str(s["parent_card"]), uid)
+            out["ran"].append(tid)
+        except Exception:  # noqa: BLE001
+            with _inflight_lock:
+                _inflight.discard(tid)
+            log.exception("submit node failed %s", tid)
+    return out
+
+
+def _worker_job(task_id: str, main_card: str, user_id: str = "") -> dict[str, Any]:
+    """worker 池里跑一张卡：执行 → 交付回流群聊 → 解锁后继派发。"""
+    uid = user_id or DEFAULT_USER
+    try:
+        r = _execute_node(task_id, uid)
+        if not r.get("ok"):
+            return r
+        name = _roster_name(str(r.get("ai_id") or ""))
+        trow = _one("select title from mem.collab_task where user_id=%s and id=%s",
+                    (uid, task_id))
+        title = str((trow or {}).get("title") or task_id)
+        head = str(r.get("head") or "")
+        message_insert(_task_room(main_card), uid, name, "ai",
+                       f"「{title}」完成（{name}，{r.get('chars', 0)} 字）：{head[:120]}",
+                       task_id=task_id)
+        try:
+            adv = advance(main_card, uid)
+            for a in (adv.get("advanced") or []):
+                if not a.get("ok"):
+                    continue
+                aid = str(a.get("ai_id") or "")
+                arow = _one("select title, capability from mem.collab_task "
+                            "where user_id=%s and id=%s", (uid, str(a.get("id"))))
+                message_insert(
+                    _task_room(main_card), uid, MANAGER_NAME, "system",
+                    f"已解锁并派发：{str((arow or {}).get('title') or '')}→{_roster_name(aid)}",
+                    task_id=str(a.get("id")))
+        except Exception:  # noqa: BLE001
+            log.exception("advance failed main=%s", main_card)
+        return r
+    except Exception as exc:  # noqa: BLE001
+        log.exception("worker job failed %s", task_id)
+        return {"ok": False, "id": task_id, "error": str(exc)}
+    finally:
+        with _inflight_lock:
+            _inflight.discard(task_id)
+
+
+def cancel_tree(main_card: str, user_id: str = "", task_id: str = "") -> dict[str, Any]:
+    """取消一棵任务树（主任务 + 未终态子卡）。用于「打断当前这件事」。"""
+    uid = user_id or DEFAULT_USER
+    target = (task_id or "").strip()
+    if not target:
+        return {"ok": False, "error": "需要 id（主任务或子卡）"}
+    row = _one("select parent_card from mem.collab_task where user_id=%s and id=%s",
+               (uid, target))
+    main = str((row or {}).get("parent_card") or "") or target
+    n = _exec(
+        """update mem.collab_task set state='cancelled', fail_msg='用户取消',
+            finished_at=coalesce(finished_at, now()), updated_at=now()
+            where user_id=%s and (id=%s or parent_card=%s)
+              and state in ('pending','dispatched','claimed','running')""",
+        (uid, main, main),
+    )
+    _event("note", from_ai=MANAGER_NAME, task_id=main,
+           payload={"kind": "team.cancel", "count": int(n or 0)}, user_id=uid)
+    log.info("cancel tree main=%s cards=%s", main, n)
+    return {"ok": True, "main_card": main, "cancelled": int(n or 0)}
+
+
 # ── 后台异步执行器（2026-12-20）─────────────────────────────────────────────
 #
 # 手机群聊的「异步」语义：发一句话 → Manager 建卡派单 → 各节点在服务端后台
@@ -933,7 +1168,7 @@ def worker_tick(user_id: str = "") -> dict[str, Any]:
         tid = str(s["id"])
         main = str(s["parent_card"])
         try:
-            r = run_node(tid, uid)
+            r = _execute_node(tid, uid)
         except Exception:  # noqa: BLE001 —— 单卡失败不拖垮整轮
             log.exception("team worker run failed %s", tid)
             continue
@@ -966,26 +1201,115 @@ def worker_tick(user_id: str = "") -> dict[str, Any]:
 
 
 def start_worker_loop(user_id: str = "") -> threading.Thread | None:
-    """daemon 线程；TEAM_WORKER_LOOP=0 关闭，默认开。"""
-    if os.getenv("TEAM_WORKER_LOOP", "1").strip() == "0":
-        log.info("team worker loop disabled by TEAM_WORKER_LOOP=0")
-        return None
+    """启动后台 daemon：boss 接待循环 + worker 并发调度循环。
+
+    开关：TEAM_BOSS_LOOP=0 / TEAM_WORKER_LOOP=0（默认都开）。
+    boss 循环间隔 TEAM_LOOP_SEC（默认 2s），worker 循环沿用
+    TEAM_WORKER_INTERVAL_SEC（默认 20s，可用 TEAM_SCHEDULE_SEC 覆盖加快）。
+    """
     uid = user_id or DEFAULT_USER
+    sched_interval = max(1, int(os.getenv("TEAM_SCHEDULE_SEC") or TEAM_WORKER_INTERVAL_SEC))
+    threads: list[threading.Thread] = []
 
-    def loop() -> None:
-        time.sleep(TEAM_WORKER_DELAY_SEC)
-        while True:
+    if os.getenv("TEAM_BOSS_LOOP", "1").strip() != "0":
+        def boss_loop() -> None:
+            time.sleep(max(0, min(TEAM_WORKER_DELAY_SEC, 10)))
+            while True:
+                try:
+                    for fid in team_crew.queued_ids(uid, limit=20):
+                        try:
+                            _get_boss_pool().submit(run_flow, fid, uid)
+                        except Exception:  # noqa: BLE001
+                            log.exception("submit flow failed %s", fid)
+                except Exception:  # noqa: BLE001
+                    log.exception("boss loop tick failed")
+                time.sleep(TEAM_LOOP_SEC)
+
+        t = threading.Thread(target=boss_loop, name="team-boss-loop", daemon=True)
+        t.start()
+        threads.append(t)
+        log.info("team boss loop started (interval %ss, concurrency %s)",
+                 TEAM_LOOP_SEC, TEAM_BOSS_CONCURRENCY)
+    else:
+        log.info("team boss loop disabled by TEAM_BOSS_LOOP=0")
+
+    if os.getenv("TEAM_WORKER_LOOP", "1").strip() != "0":
+        def worker_loop() -> None:
+            time.sleep(TEAM_WORKER_DELAY_SEC)
+            while True:
+                try:
+                    scheduler_tick(uid)
+                except Exception:  # noqa: BLE001
+                    log.exception("team scheduler tick failed")
+                time.sleep(sched_interval)
+
+        t = threading.Thread(target=worker_loop, name="team-scheduler", daemon=True)
+        t.start()
+        threads.append(t)
+        log.info("team scheduler loop started (initial %ss, interval %ss, concurrency %s)",
+                 TEAM_WORKER_DELAY_SEC, sched_interval, TEAM_WORKER_CONCURRENCY)
+    else:
+        log.info("team worker loop disabled by TEAM_WORKER_LOOP=0")
+    return threads[0] if threads else None
+
+
+# ── 消息入口（秒回执）────────────────────────────────────────────────────────
+
+def receive_message(user_id: str, room_id: str, sender: str, text: str) -> dict[str, Any]:
+    """群聊消息入口：落库 → （查询类直接答 | 其余入队回执）。
+
+    非查询消息只做两次本地写（team_message + team_flow），不调 LLM，
+    因此毫秒级返回；判定/建卡/拆 DAG 全在后台 boss 池并发行。
+    """
+    uid = user_id or DEFAULT_USER
+    rid = (room_id or DEFAULT_ROOM).strip()
+    room_get(uid, rid)
+    _member_sync(rid, uid)
+    message_insert(rid, uid, sender, "human", text)
+    # 查询类先走确定性 SQL（不经过 LLM，杜绝编造卡号/名单）
+    query_target = parse_query_intent(text)
+    if query_target:
+        try:
+            res = team_query(uid, text)
+            reply = render_query_reply(res)
+            message_insert(rid, uid, MANAGER_NAME, "ai", reply)
+            return {"ok": True, "intent": "query", "target": query_target,
+                    "reply": reply, "result": res}
+        except Exception as exc:  # noqa: BLE001
+            log.exception("team query failed")
+            reply = f"收到。查询失败：{exc}"
+            message_insert(rid, uid, MANAGER_NAME, "ai", reply)
+            return {"ok": True, "intent": "query", "target": query_target,
+                    "reply": reply, "error": str(exc)}
+    # 其余：入队即回执
+    last = _one("select id from mem.team_message where user_id=%s "
+                "order by id desc limit 1", (uid,))
+    flow = team_crew.flow_create(uid, rid, int((last or {}).get("id") or 0))
+    if not flow:
+        # 兜底：队列写不进去也不能丢消息，退化为同步老路
+        log.error("flow_create failed, fallback sync")
+        recent = _recent(rid, uid)
+        try:
+            intent, reply, title = _judge(recent, text)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("fallback judge failed")
+            intent, reply = "chat", f"收到。（智能判定暂不可用：{exc}）"
+        if intent == "task":
             try:
-                worker_tick(uid)
-            except Exception:  # noqa: BLE001
-                log.exception("team worker tick failed")
-            time.sleep(TEAM_WORKER_INTERVAL_SEC)
-
-    t = threading.Thread(target=loop, name="team-worker", daemon=True)
-    t.start()
-    log.info("team worker loop started (initial %ss, interval %ss)",
-             TEAM_WORKER_DELAY_SEC, TEAM_WORKER_INTERVAL_SEC)
-    return t
+                f = spawn_task_flow(rid, uid, text, title or text[:40])
+                return {"ok": True, "intent": "task", **f}
+            except Exception as exc:  # noqa: BLE001
+                log.exception("fallback spawn failed")
+                msg = f"收到。建卡拆解失败：{exc}"
+                message_insert(rid, uid, MANAGER_NAME, "ai", msg)
+                return {"ok": True, "intent": "task", "reply": msg, "error": str(exc)}
+        message_insert(rid, uid, MANAGER_NAME, "ai",
+                       reply or "收到。有具体目标随时说，我来拆解推进。")
+        return {"ok": True, "intent": "chat", "reply": reply}
+    ack = f"收到，正在安排老大接待（流程 {flow['id']}）…"
+    message_insert(rid, uid, MANAGER_NAME, "system", ack)
+    return {"ok": True, "intent": "pending", "flow": flow["id"],
+            "reply": ack, "queued": True}
 
 
 # ── 路由 ────────────────────────────────────────────────────────────────────
@@ -1034,52 +1358,12 @@ def register_team(mcp) -> None:
         text = str((body or {}).get("body") or "").strip()
         if not text:
             return JSONResponse({"ok": False, "error": "消息不能为空"}, status_code=400)
-        room_get(uid, rid)
-        _member_sync(rid, uid)
-        message_insert(rid, uid, sender, "human", text)
-        # 查询类先走确定性 SQL（不经过 LLM，杜绝编造卡号/名单）
-        query_target = parse_query_intent(text)
-        if query_target:
-            try:
-                res = team_query(uid, text)
-                reply = render_query_reply(res)
-                message_insert(rid, uid, MANAGER_NAME, "ai", reply)
-                return JSONResponse({"ok": True, "intent": "query",
-                                     "target": query_target, "reply": reply,
-                                     "result": res})
-            except Exception as exc:  # noqa: BLE001
-                log.exception("team query failed")
-                reply = f"收到。查询失败：{exc}"
-                message_insert(rid, uid, MANAGER_NAME, "ai", reply)
-                return JSONResponse({"ok": True, "intent": "query",
-                                     "target": query_target, "reply": reply,
-                                     "error": str(exc)})
-        recent = _recent(rid, uid)
         try:
-            intent, reply, title = _judge(recent, text)
-        except Exception as exc:  # noqa: BLE001 —— 通道异常降级为「已收到」，不丢消息
-            log.exception("judge failed")
-            reply = f"收到。（智能判定暂不可用：{exc}）"
-            message_insert(rid, uid, MANAGER_NAME, "ai", reply)
-            return JSONResponse({"ok": True, "intent": "chat", "reply": reply})
-        if intent == "task":
-            try:
-                flow = spawn_task_flow(rid, uid, text, title or text[:40])
-                return JSONResponse({"ok": True, "intent": "task",
-                                     "reply": next((m["body"] for m in
-                                                    message_list(rid, uid)["messages"][::-1]
-                                                    if m["task_id"] == flow["created"]), ""),
-                                     **flow})
-            except Exception as exc:  # noqa: BLE001
-                log.exception("spawn failed")
-                msg = f"收到。建卡拆解失败：{exc}（可稍后重试或直接说「重拆」）"
-                message_insert(rid, uid, MANAGER_NAME, "ai", msg)
-                return JSONResponse({"ok": True, "intent": "task", "reply": msg,
-                                     "error": str(exc)})
-        if not reply:
-            reply = "收到。有具体目标随时说，我来拆解推进。"
-        message_insert(rid, uid, MANAGER_NAME, "ai", reply)
-        return JSONResponse({"ok": True, "intent": "chat", "reply": reply})
+            return JSONResponse(receive_message(uid, rid, sender, text))
+        except Exception as exc:  # noqa: BLE001
+            log.exception("message receive failed")
+            return JSONResponse({"ok": True, "intent": "chat",
+                                 "reply": f"收到。（处理异常：{exc}）"})
 
     async def team_node_run(request: Request) -> JSONResponse:
         try:
@@ -1143,6 +1427,46 @@ def register_team(mcp) -> None:
             log.exception("team member detail api failed")
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
 
+    def team_flows(request: Request) -> JSONResponse:
+        uid = _uid(request)
+        state = (request.query_params.get("state") or "").strip()
+        return JSONResponse({"ok": True,
+                             "flows": team_crew.flow_list(uid, state=state)})
+
+    def team_crews(request: Request) -> JSONResponse:
+        uid = _uid(request)
+        post = (request.query_params.get("post") or "").strip()
+        role = (request.query_params.get("role") or "").strip()
+        boss = team_crew.boss_post(uid)
+        return JSONResponse({"ok": True,
+                             "boss_post": {"id": str(boss.get("id") or ""),
+                                           "name": str(boss.get("name") or "")} if boss else None,
+                             "crews": team_crew.crew_list(uid, post_id=post, role=role)})
+
+    async def team_flow_cancel(request: Request) -> JSONResponse:
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            return JSONResponse({"ok": False, "error": "body 必须是 JSON"}, status_code=400)
+        fid = str((body or {}).get("flow") or (body or {}).get("id") or "").strip()
+        if not fid:
+            return JSONResponse({"ok": False, "error": "缺少 flow/id"}, status_code=400)
+        return JSONResponse(team_crew.flow_cancel(fid, _uid(request)))
+
+    async def team_task_cancel(request: Request) -> JSONResponse:
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            return JSONResponse({"ok": False, "error": "body 必须是 JSON"}, status_code=400)
+        tid = str((body or {}).get("task") or (body or {}).get("id") or "").strip()
+        if not tid:
+            return JSONResponse({"ok": False, "error": "缺少 task/id"}, status_code=400)
+        try:
+            return JSONResponse(cancel_tree("", _uid(request), task_id=tid))
+        except Exception as exc:  # noqa: BLE001
+            log.exception("task cancel failed")
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+
     mcp.custom_route("/console/api/team/status", methods=["GET"])(team_status)
     mcp.custom_route("/console/api/team/query", methods=["GET"])(team_query_api)
     mcp.custom_route("/console/api/team/post/detail", methods=["GET"])(team_post_detail_api)
@@ -1152,3 +1476,7 @@ def register_team(mcp) -> None:
     mcp.custom_route("/console/api/team/message/send", methods=["POST"])(team_message_send)
     mcp.custom_route("/console/api/team/node/run", methods=["POST"])(team_node_run)
     mcp.custom_route("/console/api/team/task/advance", methods=["POST"])(team_advance)
+    mcp.custom_route("/console/api/team/flows", methods=["GET"])(team_flows)
+    mcp.custom_route("/console/api/team/crews", methods=["GET"])(team_crews)
+    mcp.custom_route("/console/api/team/flow/cancel", methods=["POST"])(team_flow_cancel)
+    mcp.custom_route("/console/api/team/task/cancel", methods=["POST"])(team_task_cancel)
