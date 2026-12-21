@@ -17,6 +17,7 @@
 | 2026-12-01 | `2026-12-01-skill.sql` | mem | `mem.skill`（skill 元数据注册表：分类/标签/适合与不适合场景/优先级）+ `mem.skill_hit`（命中审计，供复盘哪些 skill 从没被用）。正文存 `mem.doc(kind='skill')` 复用版本历史。**已于 2026-12-01 由用户批红、本机执行** |
 | 2026-12-02 | `2026-12-02-conv-message-archive.sql` | mem · back | 聊天原文冷热分层：建 `back` schema + `back.conv_message`（LIKE 热表含默认值，只加 (conversation_id, seq) 小索引）+ 读取视图 `mem.conv_message_all`。数据搬迁由 `tools/archive_conv_message.py` 分批原子执行（14 天前原文搬冷），nightly_runner 每日一跳。**已于 2026-12-02 本机执行**：hot 96,503 + cold 136,374 = 232,877 恒等式成立 |
 | 2026-12-02 | `2026-12-02-task-run-log.sql` | mem | 任务执行日志真源 `mem.task_run_log`（t-20261202-6a183f）：claim/heartbeat/progress/finish/fail/timeout/handoff/reassign/escalate/import 事件行，含 model/vendor/tool/via/done_items/undone_items/acceptance_result；claim 用条件 update + rowcount 原子防重。**已于 2026-12-02 本机执行** |
+| 2026-12-21 | `2026-12-20-client-device.sql` | mem | 多端协同设备注册表 `mem.client_device`：幂等建表 + `platform` check + 唯一 `(user_id,device_uuid)` 与 `(user_id,revoked_at)` 索引。**2026-12-21 由账号主授权，经 Pod 内 psycopg 用 `MEM_DSN` 在 k3s prod（CloudNativePG `mem-ha`）执行**（首跑/二跑自检均 1/1/1，`count(*)=0`）；同批 rollout 镜像 `zhishu-mem-app:20261221client`（`/console/api/client/*` 四端点），§6 验证通过（401/200/upsert/touch/revoke，Pod loopback 与裸 IP 双通道）。 |
 
 ## ⚠ `growth.activity_log` 的 id 空洞：不是数据缺失，勿清理、勿重排
 
