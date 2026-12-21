@@ -124,6 +124,17 @@ if __name__ == "__main__":
         logging.getLogger("dsh-zhishu-memory.pipeline").warning(
             "pipeline loop 未启动 error=%s detail=%s",
             type(_pipe_exc).__name__, _pipe_exc)
+    # 团队群聊异步执行器（2026-12-20）：Manager 建卡派单后，dispatched 子卡在
+    # 服务端后台自动跑（带岗位记忆），交付物与解锁/派发回流群聊消息流；
+    # 多副本下靠 collab.claim 条件更新防重。TEAM_WORKER_LOOP=0 可关，默认开。
+    try:
+        from app import team_engine as _team
+
+        _team.start_worker_loop()
+    except Exception as _team_exc:  # noqa: BLE001 —— 执行器没起来不许拖垮服务启动
+        logging.getLogger("dsh-zhishu-memory.team").warning(
+            "team worker loop 未启动 error=%s detail=%s",
+            type(_team_exc).__name__, _team_exc)
     # log_config=None：别让 uvicorn 把 handler 重新指回 stderr，那是黑洞。
     uvicorn.run(
         app, host=HOST, port=PORT, log_config=None, log_level=None,
