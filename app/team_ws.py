@@ -23,9 +23,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import secrets
 import threading
 import time
+import uuid
 from collections import defaultdict
 
 from starlette.routing import WebSocketRoute
@@ -67,7 +69,10 @@ _loop: asyncio.AbstractEventLoop | None = None
 _tickets: dict[str, float] = {}          # token -> 过期时间戳
 
 # ── 跨副本中继（prod 双副本：A 副本写入的消息要送到连在 B 副本的浏览器）──────
+# 每进程唯一来源标记：自己也 LISTEN 同一 channel，收到自己发的通知要跳过，
+# 否则本副本消息会被「本地 publish + 自我中继」播两次。
 _CHANNEL = "team_message"
+_SRC = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
 _notify_conn = None
 _listener_started = False
 
@@ -161,7 +166,7 @@ def broadcast_message(room_id: str, msg: dict) -> int:
     中继回调只走 `publish`，不会再次 notify，无回环。
     """
     n = publish(room_id, {"type": "team.message", "msg": msg})
-    _notify_now({"room": room_id, "msg": msg})
+    _notify_now({"src": _SRC, "room": room_id, "msg": msg})
     return n
 
 
@@ -195,6 +200,8 @@ def _relay(payload: str) -> None:
     """处理其它副本发来的通知：只本地补播，不再 notify。"""
     try:
         data = json.loads(payload or "{}")
+        if data.get("src") == _SRC:
+            return  # 本进程刚发过，本地 publish 已覆盖，别再中继
         room = str(data.get("room") or "")
         msg = data.get("msg")
         if room and isinstance(msg, dict):
