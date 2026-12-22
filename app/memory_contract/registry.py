@@ -40,9 +40,10 @@ def register_provider(name: str, factory: Callable[[], MemoryProvider], *,
 
 def _builtin_factories() -> dict[str, Callable[[], MemoryProvider]]:
     # 延迟导入：导入 registry 时不拉起 service/config 等有副作用的模块
+    from .providers.hyatlas_provider import HyAtlasProvider
     from .providers.self_provider import SelfProvider
 
-    return {"self": SelfProvider}
+    return {"self": SelfProvider, "hyatlas": HyAtlasProvider}
 
 
 def _factory_for(name: str) -> Callable[[], MemoryProvider] | None:
