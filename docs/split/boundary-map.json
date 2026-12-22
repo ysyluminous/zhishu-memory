@@ -1,22 +1,22 @@
 {
-  "generated_at": "2026-12-22T15:19:10+00:00",
-  "baseline_commit": "7c72800",
+  "generated_at": "2026-12-22T15:32:48+00:00",
+  "baseline_commit": "8d3a909",
   "scanner": "scripts/scan_boundary_map.py",
   "notes": [
     "owner 取值：core=记忆底座，work=工作流与协作，shared=基础设施/装配",
     "表名来自源码正则 mem.<table>，含注释/SQL 字符串，仅作『涉及表』参考",
-    "import 关系只统计仓库内 app.* 相对/绝对 import（不含 app.memory_contract 新包）",
-    "建卡时主工作区口径 86 个 app/*.py；本 worktree 基线 7c72800 为 75 个，已全覆盖 75/75"
+    "import 关系只统计仓库内 app.* 相对/绝对 import（含 from app import x 形式；不含 app.memory_contract 新包）",
+    "建卡时主工作区口径 86 个 app/*.py；本 worktree 基线 7c72800 为 75 个，加 03 新增 app/core_server.py 共 76 个，已全覆盖"
   ],
   "summary": {
-    "app_py_total": 75,
-    "total_lines": 32417,
+    "app_py_total": 76,
+    "total_lines": 32560,
     "module_owner_counts": {
       "shared": 12,
       "work": 33,
-      "core": 30
+      "core": 31
     },
-    "module_owner_coverage": "75/75",
+    "module_owner_coverage": "76/76",
     "mcp_tool_total": 67,
     "tool_owner_counts": {
       "core": 29,
@@ -24,7 +24,7 @@
       "shared": 3
     },
     "tool_owner_coverage": "67/67",
-    "import_edge_count": 235
+    "import_edge_count": 241
   },
   "modules": [
     {
@@ -422,6 +422,20 @@
       "custom_route_mentions": 0
     },
     {
+      "path": "app/core_server.py",
+      "module": "app.core_server",
+      "owner": "core",
+      "reason": "core 组独立入口装配：只挂 core 工具/REST（卡 03 新增）",
+      "lines": 143,
+      "bytes": 4996,
+      "doc": "core 组独立装配：只挂 core 工具与 core REST（拆分边界见 docs/split/01-boundary-map.md）。",
+      "imports": [
+        "mcp_server"
+      ],
+      "tables": [],
+      "custom_route_mentions": 1
+    },
+    {
       "path": "app/curator.py",
       "module": "app.curator",
       "owner": "work",
@@ -812,6 +826,11 @@
       "bytes": 22085,
       "doc": "连夜自动执行器：每 10 分钟一跳，把「思路 → 决策/待办/计划」的循环跑满整夜。",
       "imports": [
+        "asks",
+        "llm_config",
+        "pipeline_config",
+        "service",
+        "todo_store",
         "work_window"
       ],
       "tables": [
@@ -2323,6 +2342,11 @@
       "kind": "import"
     },
     {
+      "from": "app/core_server.py",
+      "to": "app/mcp_server.py",
+      "kind": "import"
+    },
+    {
       "from": "app/curator.py",
       "to": "app/config.py",
       "kind": "import"
@@ -2710,6 +2734,31 @@
     {
       "from": "app/mcp_server.py",
       "to": "app/writeback_routes.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/nightly_runner.py",
+      "to": "app/asks.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/nightly_runner.py",
+      "to": "app/llm_config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/nightly_runner.py",
+      "to": "app/pipeline_config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/nightly_runner.py",
+      "to": "app/service.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/nightly_runner.py",
+      "to": "app/todo_store.py",
       "kind": "import"
     },
     {

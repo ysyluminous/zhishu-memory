@@ -31,6 +31,7 @@ MODULE_OWNER: dict[str, tuple[str, str]] = {
     "apikey_crypto.py": ("shared", "API key 静态加解密工具，被 core(keys) 与 work(llm/pipeline) 共用"),
     "boot.py": ("shared", "启动台账 lifecycle JSONL 落盘，属运行基础设施"),
     "config.py": ("shared", "环境变量与路径配置，全局基础设施"),
+    "core_server.py": ("core", "core 组独立入口装配：只挂 core 工具/REST（卡 03 新增）"),
     "console.py": ("shared", "跨域只读控制台聚合（core+work 表混读，边界模糊，建议后续拆分）"),
     "console_auth.py": ("shared", "控制台登录鉴权中间件，接入层基础设施"),
     "json_out.py": ("shared", "统一 JSON 序列化出口"),
@@ -196,7 +197,12 @@ def _module_imports(src: str) -> list[str]:
                     for a in node.names:
                         mods.add(a.name.split(".")[0])
             elif node.module and node.module.startswith("app"):
-                mods.add(node.module[4:].split(".")[0])
+                rest = node.module[4:]
+                if rest:
+                    mods.add(rest.split(".")[0])
+                else:
+                    for a in node.names:
+                        mods.add(a.name.split(".")[0])
     mods.discard("")
     return sorted(m for m in mods if m != "memory_contract")
 
@@ -345,7 +351,7 @@ def render_markdown(data: dict) -> str:
     L.append("- **work（工作流与协作）**：collab、team_*、task_*、org/岗位 post、技能 skills、pipeline、asks、presets、计划/调度/nightly/loop、RSI、research、agent_job、growth/ledger/todo 个人账本、compat 通道规则分发。")
     L.append("- **shared（基础设施）**：config/db/logging/json 输出、装配入口 mcp_server.py、跨域只读控制台 console.py、LLM 配置与加解密工具。")
     L.append("- 边界模糊项已在表内理由列注明：`client_device.py`（keys 接入，归 core）、`compat*.py`（通道规则分发，归 work）、`actions*.py`（自动动作注册表，归 work）、`console.py`（跨域聚合，归 shared）、`memory_maintain`（维护编排，归 work，但当前直接调用 core 内部函数）。")
-    L.append("- 已知与建卡时口径的差异：建卡时按主工作区统计为 86 个 `app/*.py`（含未提交新增）；本 worktree 基线 `7c72800` 实际为 75 个 `app/*.py`，本表覆盖 75/75（另 `app/__init__.py` 为空文件）。")
+    L.append(f"- 已知与建卡时口径的差异：建卡时按主工作区统计为 86 个 `app/*.py`（含未提交新增）；本 worktree 基线 `7c72800` 为 75 个，加上 `03` 新增的 `app/core_server.py` 共 **{len(mods)}** 个，本表覆盖 {len(mods)}/{len(mods)}（另 `app/__init__.py` 为空文件）。")
     L.append("")
     return "\n".join(L) + "\n"
 
@@ -376,8 +382,8 @@ def main() -> None:
         "notes": [
             "owner 取值：core=记忆底座，work=工作流与协作，shared=基础设施/装配",
             "表名来自源码正则 mem.<table>，含注释/SQL 字符串，仅作『涉及表』参考",
-            "import 关系只统计仓库内 app.* 相对/绝对 import（不含 app.memory_contract 新包）",
-            "建卡时主工作区口径 86 个 app/*.py；本 worktree 基线 7c72800 为 75 个，已全覆盖 75/75",
+            "import 关系只统计仓库内 app.* 相对/绝对 import（含 from app import x 形式；不含 app.memory_contract 新包）",
+            "建卡时主工作区口径 86 个 app/*.py；本 worktree 基线 7c72800 为 75 个，加 03 新增 app/core_server.py 共 76 个，已全覆盖",
         ],
         "summary": {
             "app_py_total": len(mods),

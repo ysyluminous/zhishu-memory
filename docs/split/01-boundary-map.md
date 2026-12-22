@@ -1,18 +1,18 @@
 # 01 · dsh-zhishu-memory 拆分边界地图
 
 - 生成方式：`python scripts/scan_boundary_map.py`（只读 AST 扫描，可重跑）
-- 扫描基线：commit `7c72800`；生成时间 2026-12-22T15:19:10+00:00
-- 扫描范围：`app/*.py` **75** 个 + `app/mcp_server.py` 的 `@mcp.tool` **67** 个
-- 归属统计（模块）：core=30 / work=33 / shared=12，覆盖率 75/75
+- 扫描基线：commit `8d3a909`；生成时间 2026-12-22T15:32:48+00:00
+- 扫描范围：`app/*.py` **76** 个 + `app/mcp_server.py` 的 `@mcp.tool` **67** 个
+- 归属统计（模块）：core=31 / work=33 / shared=12，覆盖率 76/76
 - 归属统计（MCP 工具）：core=29 / work=35 / shared=3，覆盖率 67/67
 
 > 口径说明
 > - owner 取值：core=记忆底座，work=工作流与协作，shared=基础设施/装配
 > - 表名来自源码正则 mem.<table>，含注释/SQL 字符串，仅作『涉及表』参考
-> - import 关系只统计仓库内 app.* 相对/绝对 import（不含 app.memory_contract 新包）
-> - 建卡时主工作区口径 86 个 app/*.py；本 worktree 基线 7c72800 为 75 个，已全覆盖 75/75
+> - import 关系只统计仓库内 app.* 相对/绝对 import（含 from app import x 形式；不含 app.memory_contract 新包）
+> - 建卡时主工作区口径 86 个 app/*.py；本 worktree 基线 7c72800 为 75 个，加 03 新增 app/core_server.py 共 76 个，已全覆盖
 
-## core · 记忆底座（30 个模块，12722 行）
+## core · 记忆底座（31 个模块，12865 行）
 
 | 模块 | 行数 | 理由 | 内部依赖数 | 涉及表（mem.*） |
 |---|---:|---|---:|---|
@@ -35,6 +35,7 @@
 | `app/themes.py` | 165 | 主题（theme）稳定分类，属记忆分类底座 | 2 | doc |
 | `app/query_clean.py` | 150 | 检索前查询清洗，属检索底座 | 0 | gate_log |
 | `app/vector_queue.py` | 144 | 向量两段式文件队列，属检索索引管线 | 0 | entity |
+| `app/core_server.py` | 143 | core 组独立入口装配：只挂 core 工具/REST（卡 03 新增） | 1 | — |
 | `app/vec_recall.py` | 136 | 向量召回层，属检索底座 | 0 | doc |
 | `app/projects.py` | 124 | 项目开工必读清单（gate 自动推送），属 gate 上下文配置 | 1 | — |
 | `app/history.py` | 114 | 文档变更历史 append-only JSONL + 哈希链，属记忆审计 | 2 | — |
@@ -59,7 +60,7 @@
 | `app/growth_log.py` | 845 | 时间账本（growth.time_entry），属个人账本业务（非记忆底座） | 2 | api_key |
 | `app/task_board.py` | 608 | 任务看板读写 + console API，属任务工作流 | 4 | item_state, queue_item, task, task_board, task_event, todo… |
 | `app/agent_pipeline.py` | 602 | Agentic 自维护记忆管线核心（LLM 抽取/图谱建议），属 agent 工作流 | 4 | agent_job, agent_llm_call, edge, entity_register_suggestion, entity_registry, extract… |
-| `app/nightly_runner.py` | 520 | 连夜自动执行器（思路→决策/待办/计划循环），属夜间 loop | 1 | app_user |
+| `app/nightly_runner.py` | 520 | 连夜自动执行器（思路→决策/待办/计划循环），属夜间 loop | 6 | app_user |
 | `app/org_supply.py` | 438 | 组织体系（供应商/模型/岗位），属组织/岗位协作 | 5 | ai_roster, llm_model, llm_vendor, org_post, org_post_holder |
 | `app/work_mode.py` | 373 | 工作模式单一真源（free/decision），属协作工作模式 | 3 | ask, collab_event, item_state |
 | `app/team_crew.py` | 357 | 岗位→员工实例池 + 接待队列，属团队协作 | 3 | post, team_crew, team_flow |
@@ -184,6 +185,7 @@ graph LR
     context_plan["context_plan (528)"]
     conv_tools["conv_tools (423)"]
     core["core (112)"]
+    core_server["core_server (143)"]
     doc_version["doc_version (571)"]
     fly_telemetry["fly_telemetry (93)"]
     history["history (114)"]
@@ -319,6 +321,7 @@ graph LR
   conv_tools --> session_sources
   core --> config
   core --> jsonl
+  core_server --> mcp_server
   curator --> config
   curator --> growth_llm
   curator --> llm_config
@@ -397,6 +400,11 @@ graph LR
   mcp_server --> trash_routes
   mcp_server --> work_mode
   mcp_server --> writeback_routes
+  nightly_runner --> asks
+  nightly_runner --> llm_config
+  nightly_runner --> pipeline_config
+  nightly_runner --> service
+  nightly_runner --> todo_store
   nightly_runner --> work_window
   observation --> config
   observation --> jsonl
@@ -500,11 +508,11 @@ graph LR
 
 | 方向 | 边数 |
 |---|---:|
-| work → shared | 52 |
-| core → shared | 40 |
+| work → shared | 53 |
+| core → shared | 41 |
 | shared → work | 23 |
 | shared → core | 22 |
-| work → core | 6 |
+| work → core | 7 |
 | core → work | 6 |
 
 ## 边界口径与判定依据
@@ -513,5 +521,5 @@ graph LR
 - **work（工作流与协作）**：collab、team_*、task_*、org/岗位 post、技能 skills、pipeline、asks、presets、计划/调度/nightly/loop、RSI、research、agent_job、growth/ledger/todo 个人账本、compat 通道规则分发。
 - **shared（基础设施）**：config/db/logging/json 输出、装配入口 mcp_server.py、跨域只读控制台 console.py、LLM 配置与加解密工具。
 - 边界模糊项已在表内理由列注明：`client_device.py`（keys 接入，归 core）、`compat*.py`（通道规则分发，归 work）、`actions*.py`（自动动作注册表，归 work）、`console.py`（跨域聚合，归 shared）、`memory_maintain`（维护编排，归 work，但当前直接调用 core 内部函数）。
-- 已知与建卡时口径的差异：建卡时按主工作区统计为 86 个 `app/*.py`（含未提交新增）；本 worktree 基线 `7c72800` 实际为 75 个 `app/*.py`，本表覆盖 75/75（另 `app/__init__.py` 为空文件）。
+- 已知与建卡时口径的差异：建卡时按主工作区统计为 86 个 `app/*.py`（含未提交新增）；本 worktree 基线 `7c72800` 为 75 个，加上 `03` 新增的 `app/core_server.py` 共 **76** 个，本表覆盖 76/76（另 `app/__init__.py` 为空文件）。
 

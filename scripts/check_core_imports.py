@@ -68,7 +68,12 @@ def _collect_imports(path: Path) -> list[dict]:
                     for a in node.names:
                         targets.append(a.name.split(".")[0])
             elif node.module and node.module.startswith("app"):
-                targets.append(node.module[4:].split(".")[0])
+                rest = node.module[4:]
+                if rest:
+                    targets.append(rest.split(".")[0])
+                else:
+                    for a in node.names:
+                        targets.append(a.name.split(".")[0])
         for t in targets:
             if t and t not in ("memory_contract",):
                 found.append({"module": t, "kind": kind, "line": getattr(node, "lineno", 0)})
