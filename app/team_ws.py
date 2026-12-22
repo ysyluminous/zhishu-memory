@@ -31,7 +31,7 @@ from collections import defaultdict
 from starlette.routing import WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from . import console_auth
+from . import console_auth, config
 from .config import DEFAULT_USER
 
 
@@ -65,6 +65,11 @@ _lock = threading.RLock()
 _conns: dict[str, set[WebSocket]] = defaultdict(set)
 _loop: asyncio.AbstractEventLoop | None = None
 _tickets: dict[str, float] = {}          # token -> 过期时间戳
+
+# ── 跨副本中继（prod 双副本：A 副本写入的消息要送到连在 B 副本的浏览器）──────
+_CHANNEL = "team_message"
+_notify_conn = None
+_listener_started = False
 
 
 # ── ticket（浏览器无自定义 header 的替代通道）────────────────────────────────
@@ -150,8 +155,92 @@ def publish(room_id: str, payload: dict) -> int:
 
 
 def broadcast_message(room_id: str, msg: dict) -> int:
-    """对外统一入口：所有 team_message 行写入后调用。"""
-    return publish(room_id, {"type": "team.message", "msg": msg})
+    """对外统一入口：所有 team_message 行写入后调用。
+
+    本进程先本地广播，再 `pg_notify` 让**其它副本**的中继线程补播给它自己的连接；
+    中继回调只走 `publish`，不会再次 notify，无回环。
+    """
+    n = publish(room_id, {"type": "team.message", "msg": msg})
+    _notify_now({"room": room_id, "msg": msg})
+    return n
+
+
+def _notify_now(payload: dict) -> int:
+    """把帧丢上 PG channel；失败只记日志（HTTP 轮询仍会兜底）。"""
+    global _notify_conn
+    dsn = getattr(config, "MEM_DSN", "")
+    if not dsn:
+        return 0
+    try:
+        if _notify_conn is None:
+            import psycopg
+
+            _notify_conn = psycopg.connect(dsn, autocommit=True)
+        with _notify_conn.cursor() as cur:
+            cur.execute("select pg_notify(%s, %s)",
+                        (_CHANNEL, json.dumps(payload, ensure_ascii=False)))
+        return 1
+    except Exception:  # noqa: BLE001 —— 中继失败不许拖垮消息落库
+        log.exception("team ws notify failed")
+        try:
+            if _notify_conn is not None:
+                _notify_conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+        _notify_conn = None
+        return 0
+
+
+def _relay(payload: str) -> None:
+    """处理其它副本发来的通知：只本地补播，不再 notify。"""
+    try:
+        data = json.loads(payload or "{}")
+        room = str(data.get("room") or "")
+        msg = data.get("msg")
+        if room and isinstance(msg, dict):
+            publish(room, {"type": "team.message", "msg": msg})
+    except Exception:  # noqa: BLE001
+        log.exception("team ws relay bad payload")
+
+
+def _listen_loop() -> None:
+    import time as _time
+
+    import psycopg
+
+    dsn = getattr(config, "MEM_DSN", "")
+    if not dsn:
+        log.warning("team ws relay disabled: MEM_DSN 为空")
+        return
+    while True:
+        conn = None
+        try:
+            conn = psycopg.connect(dsn, autocommit=True)
+            with conn.cursor() as cur:
+                cur.execute(f"LISTEN {_CHANNEL}")
+            log.info("team ws relay listener up")
+            while True:
+                for note in conn.notifies(timeout=30):
+                    _relay(note.payload)
+        except Exception:  # noqa: BLE001 —— 断线重连，不能拖垮服务
+            log.exception("team ws relay listener down; retry in 10s")
+            _time.sleep(10)
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+
+def start_listener() -> bool:
+    """启动跨副本中继线程（每进程一次）。"""
+    global _listener_started
+    if _listener_started:
+        return False
+    _listener_started = True
+    threading.Thread(target=_listen_loop, name="team-ws-relay", daemon=True).start()
+    return True
 
 
 def conn_stats() -> dict[str, int]:

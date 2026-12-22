@@ -35,6 +35,12 @@ app = mcp.http_app(path="/mcp", stateless_http=_STATELESS, session_idle_timeout=
 from app import team_ws as _team_ws  # noqa: E402
 
 _team_ws.register(app)
+# prod 双副本：写入可能落在另一个副本上，靠 PG NOTIFY 中继补齐（失败只记日志）。
+try:
+    _team_ws.start_listener()
+except Exception:  # noqa: BLE001 —— 中继没起来不许拖垮服务启动
+    logging.getLogger("dsh-zhishu-memory.team_ws").warning(
+        "team ws relay 未启动", exc_info=True)
 # 管理面登录门（2026-11-28 用户定）：一处拦住全部 /console/api/*，
 # 逐条给端点加鉴权迟早漏一条，所以走中间件。/mcp 与 /api/* 仍走各自 api key。
 app.add_middleware(ConsoleAuthMiddleware)
