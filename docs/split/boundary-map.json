@@ -1,0 +1,3201 @@
+{
+  "generated_at": "2026-12-22T15:19:10+00:00",
+  "baseline_commit": "7c72800",
+  "scanner": "scripts/scan_boundary_map.py",
+  "notes": [
+    "owner 取值：core=记忆底座，work=工作流与协作，shared=基础设施/装配",
+    "表名来自源码正则 mem.<table>，含注释/SQL 字符串，仅作『涉及表』参考",
+    "import 关系只统计仓库内 app.* 相对/绝对 import（不含 app.memory_contract 新包）",
+    "建卡时主工作区口径 86 个 app/*.py；本 worktree 基线 7c72800 为 75 个，已全覆盖 75/75"
+  ],
+  "summary": {
+    "app_py_total": 75,
+    "total_lines": 32417,
+    "module_owner_counts": {
+      "shared": 12,
+      "work": 33,
+      "core": 30
+    },
+    "module_owner_coverage": "75/75",
+    "mcp_tool_total": 67,
+    "tool_owner_counts": {
+      "core": 29,
+      "work": 35,
+      "shared": 3
+    },
+    "tool_owner_coverage": "67/67",
+    "import_edge_count": 235
+  },
+  "modules": [
+    {
+      "path": "app/__init__.py",
+      "module": "app",
+      "owner": "shared",
+      "reason": "包初始化文件（空文件），无业务语义",
+      "lines": 0,
+      "bytes": 0,
+      "doc": "",
+      "imports": [],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/actions.py",
+      "module": "app.actions",
+      "owner": "work",
+      "reason": "自动动作注册表（时机/开关/审计），属调度编排面",
+      "lines": 283,
+      "bytes": 12468,
+      "doc": "自动动作注册表：时机、开关、审计（2026-11-20 用户要求）。",
+      "imports": [
+        "config",
+        "jsonl"
+      ],
+      "tables": [
+        "conv",
+        "doc"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/actions_ui.py",
+      "module": "app.actions_ui",
+      "owner": "work",
+      "reason": "动作面板 HTML 页面，属调度编排展示面",
+      "lines": 122,
+      "bytes": 6134,
+      "doc": "动作面板页面（2026-11-20）：一个自包含的 HTML，直接读 /actions 接口。",
+      "imports": [],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/agent_jobs_api.py",
+      "module": "app.agent_jobs_api",
+      "owner": "work",
+      "reason": "智能体工作队列 API（agent_job），属 agent 工作流",
+      "lines": 220,
+      "bytes": 9767,
+      "doc": "智能体工作队列 API（A3，父卡 t-20261205-56f0cd / 子卡 t-20261205-ba5dd2）。",
+      "imports": [
+        "config",
+        "console",
+        "json_out",
+        "task_board"
+      ],
+      "tables": [
+        "agent_job",
+        "agent_llm_call",
+        "collab_event",
+        "edge",
+        "extract"
+      ],
+      "custom_route_mentions": 10
+    },
+    {
+      "path": "app/agent_pipeline.py",
+      "module": "app.agent_pipeline",
+      "owner": "work",
+      "reason": "Agentic 自维护记忆管线核心（LLM 抽取/图谱建议），属 agent 工作流",
+      "lines": 602,
+      "bytes": 28824,
+      "doc": "Agentic 自维护记忆管线核心（A2，父卡 t-20261205-56f0cd / 子卡 t-20261205-9876c6）。",
+      "imports": [
+        "config",
+        "llm_config",
+        "observation",
+        "pipeline_config"
+      ],
+      "tables": [
+        "agent_job",
+        "agent_llm_call",
+        "edge",
+        "entity_register_suggestion",
+        "entity_registry",
+        "extract",
+        "graph_node"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/apikey_crypto.py",
+      "module": "app.apikey_crypto",
+      "owner": "shared",
+      "reason": "API key 静态加解密工具，被 core(keys) 与 work(llm/pipeline) 共用",
+      "lines": 98,
+      "bytes": 2953,
+      "doc": "API key 静态加密（mem.llm_vendor.api_key_enc）。",
+      "imports": [
+        "config"
+      ],
+      "tables": [
+        "llm_vendor"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/archive_tools.py",
+      "module": "app.archive_tools",
+      "owner": "core",
+      "reason": "归档与作废面（doc/tombstone/supersede），属记忆底座文档治理",
+      "lines": 371,
+      "bytes": 18318,
+      "doc": "MCP 扩面·归档与作废面（t-20261202-7f6baa 后续，2026-12-02 用户授权）。",
+      "imports": [
+        "config",
+        "doc_version",
+        "service",
+        "supersede",
+        "task_board"
+      ],
+      "tables": [
+        "conv_message",
+        "conv_message_all",
+        "doc",
+        "doc_current",
+        "supersede",
+        "tombstone"
+      ],
+      "custom_route_mentions": 1
+    },
+    {
+      "path": "app/asks.py",
+      "module": "app.asks",
+      "owner": "work",
+      "reason": "决策请示台账（五段式请示/用户确认），属协作请示工作流",
+      "lines": 935,
+      "bytes": 44934,
+      "doc": "决策请示台账：五段式请示进看板「等你处理」，用户选 A/B/C/D 或写批注，点确认即入库。",
+      "imports": [
+        "config",
+        "console",
+        "console_auth",
+        "json_out",
+        "task_board",
+        "work_mode",
+        "work_window"
+      ],
+      "tables": [
+        "ask"
+      ],
+      "custom_route_mentions": 10
+    },
+    {
+      "path": "app/boot.py",
+      "module": "app.boot",
+      "owner": "shared",
+      "reason": "启动台账 lifecycle JSONL 落盘，属运行基础设施",
+      "lines": 73,
+      "bytes": 2613,
+      "doc": "启动台账：容器形态下由服务自己往 lifecycle-41012.jsonl 写一行 start。",
+      "imports": [
+        "config"
+      ],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/client_device.py",
+      "module": "app.client_device",
+      "owner": "core",
+      "reason": "API key 设备注册与停用（身份接入台账），与 keys 同域；边界略模糊",
+      "lines": 315,
+      "bytes": 14711,
+      "doc": "客户端设备注册表（多端协同，卡 t-20261220-49b8a3）。",
+      "imports": [
+        "config",
+        "console",
+        "json_out",
+        "service"
+      ],
+      "tables": [
+        "api_key",
+        "client_device"
+      ],
+      "custom_route_mentions": 5
+    },
+    {
+      "path": "app/collab.py",
+      "module": "app.collab",
+      "owner": "work",
+      "reason": "多 AI 协作指挥台（任务卡/验收/改派/超时），属协作工作流",
+      "lines": 2822,
+      "bytes": 142694,
+      "doc": "多 AI 协作指挥台（2026-12-01 用户定）。",
+      "imports": [
+        "config",
+        "console",
+        "handover_tools",
+        "json_out",
+        "task_board"
+      ],
+      "tables": [
+        "ai_roster",
+        "allow_deny_rule",
+        "ask",
+        "collab_event",
+        "collab_task",
+        "doc",
+        "edge",
+        "entity",
+        "flow_edge",
+        "flow_node",
+        "flow_process",
+        "idea",
+        "post",
+        "preset_registry",
+        "sys_message",
+        "task_board",
+        "task_run_log",
+        "test_report"
+      ],
+      "custom_route_mentions": 47
+    },
+    {
+      "path": "app/compat.py",
+      "module": "app.compat",
+      "owner": "work",
+      "reason": "跨工具指令落地（写各 AI 工具常驻指令文件），对接通道的规则分发；边界略模糊",
+      "lines": 302,
+      "bytes": 14373,
+      "doc": "跨工具指令落地（2026-11-25 用户定）。",
+      "imports": [
+        "config"
+      ],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/compat_coverage.py",
+      "module": "app.compat_coverage",
+      "owner": "work",
+      "reason": "智能体规则覆盖检查与报警，属通道规则分发工作流",
+      "lines": 289,
+      "bytes": 12135,
+      "doc": "智能体规则覆盖检查（2026-11-30 用户拍板 B 方案，pi 夜间实现）。",
+      "imports": [
+        "asks",
+        "compat",
+        "compat_rules",
+        "config"
+      ],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/compat_rules.py",
+      "module": "app.compat_rules",
+      "owner": "work",
+      "reason": "通道端规则库（JSONL 文件型），属通道规则分发",
+      "lines": 207,
+      "bytes": 8640,
+      "doc": "通道端规则库（2026-11-30 用户定）。",
+      "imports": [
+        "compat",
+        "config"
+      ],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/config.py",
+      "module": "app.config",
+      "owner": "shared",
+      "reason": "环境变量与路径配置，全局基础设施",
+      "lines": 199,
+      "bytes": 9601,
+      "doc": "",
+      "imports": [],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/console.py",
+      "module": "app.console",
+      "owner": "shared",
+      "reason": "跨域只读控制台聚合（core+work 表混读，边界模糊，建议后续拆分）",
+      "lines": 942,
+      "bytes": 43090,
+      "doc": "只读控制台：会话 / 上下文 / 门控日志 / 记忆与题库。",
+      "imports": [
+        "compat",
+        "compat_coverage",
+        "compat_rules",
+        "config",
+        "conv_tools",
+        "doc_version",
+        "json_out",
+        "mcp_audit",
+        "service"
+      ],
+      "tables": [
+        "ask",
+        "collab_task",
+        "conv",
+        "conv_message",
+        "conv_message_all",
+        "ctx_trace",
+        "doc",
+        "doc_version",
+        "edge",
+        "entity",
+        "extract",
+        "gate_log",
+        "idea",
+        "lifecycle",
+        "quiz_bank",
+        "quiz_daily",
+        "task_run_log",
+        "test_report",
+        "todo",
+        "tombstone"
+      ],
+      "custom_route_mentions": 34
+    },
+    {
+      "path": "app/console_auth.py",
+      "module": "app.console_auth",
+      "owner": "shared",
+      "reason": "控制台登录鉴权中间件，接入层基础设施",
+      "lines": 313,
+      "bytes": 14253,
+      "doc": "给管理面加账号密码登录：`/console/api/*` 全部要登录（2026-11-28 用户定）。",
+      "imports": [
+        "config",
+        "service"
+      ],
+      "tables": [],
+      "custom_route_mentions": 4
+    },
+    {
+      "path": "app/context_plan.py",
+      "module": "app.context_plan",
+      "owner": "core",
+      "reason": "上下文组装/压缩接口（ctx_trace），属记忆上下文面",
+      "lines": 528,
+      "bytes": 24239,
+      "doc": "服务端「上下文组装/压缩」接口：POST /context/plan",
+      "imports": [
+        "config",
+        "json_out",
+        "service"
+      ],
+      "tables": [
+        "ctx_trace"
+      ],
+      "custom_route_mentions": 4
+    },
+    {
+      "path": "app/conv_tools.py",
+      "module": "app.conv_tools",
+      "owner": "core",
+      "reason": "会话采集/摘要/欠账维护三件套，属会话记忆面",
+      "lines": 423,
+      "bytes": 19688,
+      "doc": "会话维护三件套：妙手会话采集、逐会话 AI 摘要、欠账查询（2026-12-09）。",
+      "imports": [
+        "config",
+        "llm_config",
+        "llm_panel_source",
+        "session_sources"
+      ],
+      "tables": [
+        "conv",
+        "conv_message_all",
+        "task_run_log"
+      ],
+      "custom_route_mentions": 1
+    },
+    {
+      "path": "app/core.py",
+      "module": "app.core",
+      "owner": "core",
+      "reason": "P5 core 常驻记忆注册表（gate 常驻），属记忆底座",
+      "lines": 112,
+      "bytes": 4458,
+      "doc": "P5 core 常驻记忆（零 DDL）。",
+      "imports": [
+        "config",
+        "jsonl"
+      ],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/curator.py",
+      "module": "app.curator",
+      "owner": "work",
+      "reason": "LLM 策展人（记忆整理判断），属自动维护工作流",
+      "lines": 210,
+      "bytes": 8793,
+      "doc": "策展人（Curator）：用 LLM 做「规则做不好」的那部分判断（2026-11-20）。",
+      "imports": [
+        "config",
+        "growth_llm",
+        "llm_config"
+      ],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/doc_version.py",
+      "module": "app.doc_version",
+      "owner": "core",
+      "reason": "文档版本/当前版标记/到期复审，属记忆底座",
+      "lines": 571,
+      "bytes": 25564,
+      "doc": "版本管理（B 档，2026-11-29 用户定）：投影 + 当前版标记 + 到期复审。",
+      "imports": [
+        "config",
+        "jsonl",
+        "service"
+      ],
+      "tables": [
+        "doc",
+        "doc_current",
+        "doc_version",
+        "supersede"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/flow_tools.py",
+      "module": "app.flow_tools",
+      "owner": "work",
+      "reason": "Flow MCP 工具（流程编排），属工作流",
+      "lines": 60,
+      "bytes": 2654,
+      "doc": "Flow MCP tools (t-20261202-808f66): flow_list / flow_get / flow_nodes.",
+      "imports": [
+        "collab",
+        "config"
+      ],
+      "tables": [
+        "flow_edge",
+        "flow_node",
+        "flow_process"
+      ],
+      "custom_route_mentions": 1
+    },
+    {
+      "path": "app/fly_telemetry.py",
+      "module": "app.fly_telemetry",
+      "owner": "core",
+      "reason": "上下文遥测（fly_ctx_turn/gate_log），属记忆审计观测",
+      "lines": 93,
+      "bytes": 4795,
+      "doc": "上下文遥测 v1（t-20261202-f1701c · idea df527cb2）——只读观测，零干预。",
+      "imports": [
+        "config"
+      ],
+      "tables": [
+        "fly_ctx_turn",
+        "gate_log"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/growth_llm.py",
+      "module": "app.growth_llm",
+      "owner": "work",
+      "reason": "一句话记一笔的模型兜底，属个人时间账本业务（非记忆底座）",
+      "lines": 275,
+      "bytes": 9755,
+      "doc": "一句话记一笔的模型兜底：规则解析认不出来时，交给兼容 OpenAI 的模型端点。",
+      "imports": [
+        "llm_config"
+      ],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/growth_log.py",
+      "module": "app.growth_log",
+      "owner": "work",
+      "reason": "时间账本（growth.time_entry），属个人账本业务（非记忆底座）",
+      "lines": 845,
+      "bytes": 34008,
+      "doc": "",
+      "imports": [
+        "config",
+        "growth_llm"
+      ],
+      "tables": [
+        "api_key"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/handover_tools.py",
+      "module": "app.handover_tools",
+      "owner": "work",
+      "reason": "Handover 交接包生成，属协作工作流",
+      "lines": 233,
+      "bytes": 11055,
+      "doc": "Handover pack generator (t-20261202-250fe4).",
+      "imports": [
+        "collab",
+        "config"
+      ],
+      "tables": [
+        "ai_roster",
+        "ask",
+        "collab_event",
+        "collab_task",
+        "conv",
+        "doc",
+        "task_run_log"
+      ],
+      "custom_route_mentions": 1
+    },
+    {
+      "path": "app/history.py",
+      "module": "app.history",
+      "owner": "core",
+      "reason": "文档变更历史 append-only JSONL + 哈希链，属记忆审计",
+      "lines": 114,
+      "bytes": 4003,
+      "doc": "变更历史（零 DDL）：append-only JSONL + 哈希链。",
+      "imports": [
+        "config",
+        "jsonl"
+      ],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/hybrid.py",
+      "module": "app.hybrid",
+      "owner": "core",
+      "reason": "召回融合层（RRF），属检索底座",
+      "lines": 50,
+      "bytes": 2110,
+      "doc": "召回融合层（t-20261202-602c16）：词面候选 × 向量候选 → RRF 融合去重。",
+      "imports": [],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/issues.py",
+      "module": "app.issues",
+      "owner": "core",
+      "reason": "事项（Issue）实体：聚类、判定、关联、退化检查，属记忆底座",
+      "lines": 1378,
+      "bytes": 62516,
+      "doc": "事项（Issue）实体：事后聚类 + 可复现的新旧判定 + 多对多关联 + 退化检查。",
+      "imports": [
+        "config",
+        "jsonl",
+        "observation",
+        "quality",
+        "service",
+        "supersede",
+        "themes"
+      ],
+      "tables": [
+        "doc"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/json_out.py",
+      "module": "app.json_out",
+      "owner": "shared",
+      "reason": "统一 JSON 序列化出口",
+      "lines": 66,
+      "bytes": 2450,
+      "doc": "统一的 JSON 序列化出口。",
+      "imports": [],
+      "tables": [
+        "ctx_trace"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/jsonl.py",
+      "module": "app.jsonl",
+      "owner": "shared",
+      "reason": "JSONL/文本语料统一读取入口",
+      "lines": 137,
+      "bytes": 4689,
+      "doc": "JSONL / 文本语料的统一读取入口（WO-F1，2026-11-28）。",
+      "imports": [],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/keys.py",
+      "module": "app.keys",
+      "owner": "core",
+      "reason": "个人 API key 创建/列表/吊销（mem.api_key），属身份密钥底座",
+      "lines": 166,
+      "bytes": 6089,
+      "doc": "Personal API keys for the MCP endpoint: create, list, revoke.",
+      "imports": [
+        "config"
+      ],
+      "tables": [
+        "api_key",
+        "app_user"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/keys_console.py",
+      "module": "app.keys_console",
+      "owner": "core",
+      "reason": "API Key 管理面板接口，属 keys 域",
+      "lines": 80,
+      "bytes": 3577,
+      "doc": "#mcp 页的 API Key 管理（2026-12-01 用户定）。",
+      "imports": [
+        "console_auth",
+        "keys"
+      ],
+      "tables": [
+        "api_key"
+      ],
+      "custom_route_mentions": 4
+    },
+    {
+      "path": "app/llm_config.py",
+      "module": "app.llm_config",
+      "owner": "shared",
+      "reason": "LLM 端点配置统一收口（共享基础设施，供 core/work 共用）",
+      "lines": 320,
+      "bytes": 12528,
+      "doc": "LLM 端点统一收口：三个调用点只许从这里取配置。",
+      "imports": [
+        "apikey_crypto",
+        "llm_panel_source"
+      ],
+      "tables": [
+        "llm_model",
+        "llm_vendor"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/llm_panel_source.py",
+      "module": "app.llm_panel_source",
+      "owner": "shared",
+      "reason": "从面板配置读取 LLM 默认端点，属配置基础设施",
+      "lines": 104,
+      "bytes": 4095,
+      "doc": "从面板配置（mem.llm_vendor / mem.llm_model）读取默认端点。",
+      "imports": [
+        "apikey_crypto",
+        "config",
+        "llm_config"
+      ],
+      "tables": [
+        "llm_model",
+        "llm_vendor"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/logging_setup.py",
+      "module": "app.logging_setup",
+      "owner": "shared",
+      "reason": "服务日志轮转/开关/清理，基础设施",
+      "lines": 174,
+      "bytes": 6831,
+      "doc": "服务日志：可开关、可定级、按大小轮转、按时间自动清理。",
+      "imports": [],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/maintenance.py",
+      "module": "app.maintenance",
+      "owner": "work",
+      "reason": "维护循环（归类/整理/策展调度），属后台 loop 编排",
+      "lines": 148,
+      "bytes": 6215,
+      "doc": "维护循环（2026-11-20）：把「渐进整理」从手动变成自动。",
+      "imports": [
+        "actions",
+        "curator",
+        "issues",
+        "sessions"
+      ],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/mcp_audit.py",
+      "module": "app.mcp_audit",
+      "owner": "core",
+      "reason": "MCP 调用审计中间件（谁调了什么），属记忆审计底座",
+      "lines": 398,
+      "bytes": 14397,
+      "doc": "MCP 服务审计：谁连上来、调了什么、成没成。",
+      "imports": [
+        "config",
+        "service"
+      ],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/mcp_server.py",
+      "module": "app.mcp_server",
+      "owner": "shared",
+      "reason": "MCP 装配入口，core+work 67 个工具同文件（拆分目标就是把它按组拆开）",
+      "lines": 2610,
+      "bytes": 117508,
+      "doc": "",
+      "imports": [
+        "actions",
+        "actions_ui",
+        "agent_jobs_api",
+        "archive_tools",
+        "asks",
+        "client_device",
+        "collab",
+        "config",
+        "console",
+        "console_auth",
+        "context_plan",
+        "conv_tools",
+        "core",
+        "flow_tools",
+        "growth_log",
+        "handover_tools",
+        "history",
+        "issues",
+        "keys",
+        "keys_console",
+        "logging_setup",
+        "maintenance",
+        "mcp_audit",
+        "observation",
+        "org_supply",
+        "pipeline_api",
+        "post_tools",
+        "presets",
+        "quality",
+        "service",
+        "sessions",
+        "skills",
+        "skills_mcp",
+        "supersede",
+        "sys_delete_api",
+        "task_board",
+        "team_engine",
+        "test_report_tools",
+        "trash_routes",
+        "work_mode",
+        "writeback_routes"
+      ],
+      "tables": [
+        "collab_task",
+        "doc",
+        "edge",
+        "flow_process",
+        "item_state",
+        "post",
+        "task_board",
+        "task_event",
+        "task_run_log",
+        "tombstone"
+      ],
+      "custom_route_mentions": 74
+    },
+    {
+      "path": "app/nightly_runner.py",
+      "module": "app.nightly_runner",
+      "owner": "work",
+      "reason": "连夜自动执行器（思路→决策/待办/计划循环），属夜间 loop",
+      "lines": 520,
+      "bytes": 22085,
+      "doc": "连夜自动执行器：每 10 分钟一跳，把「思路 → 决策/待办/计划」的循环跑满整夜。",
+      "imports": [
+        "work_window"
+      ],
+      "tables": [
+        "app_user"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/observation.py",
+      "module": "app.observation",
+      "owner": "core",
+      "reason": "Observation 写入模型（append-only），属记忆底座",
+      "lines": 368,
+      "bytes": 17224,
+      "doc": "Observation 写入模型（零 DDL，append-only JSONL）。",
+      "imports": [
+        "config",
+        "jsonl",
+        "quality",
+        "supersede"
+      ],
+      "tables": [
+        "doc"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/org_supply.py",
+      "module": "app.org_supply",
+      "owner": "work",
+      "reason": "组织体系（供应商/模型/岗位），属组织/岗位协作",
+      "lines": 438,
+      "bytes": 21815,
+      "doc": "组织体系 · 供应商/模型/岗位（2026-12-01 用户拍板「全部执行」）。",
+      "imports": [
+        "apikey_crypto",
+        "config",
+        "console",
+        "json_out",
+        "task_board"
+      ],
+      "tables": [
+        "ai_roster",
+        "llm_model",
+        "llm_vendor",
+        "org_post",
+        "org_post_holder"
+      ],
+      "custom_route_mentions": 14
+    },
+    {
+      "path": "app/pipeline_api.py",
+      "module": "app.pipeline_api",
+      "owner": "work",
+      "reason": "摘要/向量两条流水线后端（配置/进度/日志/常驻执行），属工作流",
+      "lines": 893,
+      "bytes": 43456,
+      "doc": "流水线后端（t-20261208-3513f0，P1）：两条流水线（摘要/向量）的配置、进度、日志、单批触发 + 常驻执行器。",
+      "imports": [
+        "apikey_crypto",
+        "config",
+        "json_out",
+        "task_board",
+        "vector_queue"
+      ],
+      "tables": [
+        "agent_job",
+        "doc",
+        "entity",
+        "llm_model",
+        "llm_vendor",
+        "prompt_template"
+      ],
+      "custom_route_mentions": 8
+    },
+    {
+      "path": "app/pipeline_config.py",
+      "module": "app.pipeline_config",
+      "owner": "work",
+      "reason": "Agentic 管线配置层，属工作流配置",
+      "lines": 82,
+      "bytes": 3184,
+      "doc": "Agentic 管线配置层（A2 消费，A1 先落配置）。",
+      "imports": [
+        "config"
+      ],
+      "tables": [
+        "entity_registry"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/post_tools.py",
+      "module": "app.post_tools",
+      "owner": "work",
+      "reason": "岗位（post）管理 MCP 工具，属组织/岗位协作",
+      "lines": 208,
+      "bytes": 10495,
+      "doc": "MCP post management tools (t-20261202-e593ad, depends on t-post-model schema).",
+      "imports": [
+        "collab",
+        "config"
+      ],
+      "tables": [
+        "ai_roster"
+      ],
+      "custom_route_mentions": 1
+    },
+    {
+      "path": "app/presets.py",
+      "module": "app.presets",
+      "owner": "work",
+      "reason": "预设在线管理（preset_registry），属协作预设工作流",
+      "lines": 129,
+      "bytes": 5030,
+      "doc": "预设在线管理：`mem.preset_registry` + `mem.doc(kind=preset)` 的读写端点。",
+      "imports": [
+        "console",
+        "task_board"
+      ],
+      "tables": [
+        "doc",
+        "preset_registry"
+      ],
+      "custom_route_mentions": 4
+    },
+    {
+      "path": "app/projects.py",
+      "module": "app.projects",
+      "owner": "core",
+      "reason": "项目开工必读清单（gate 自动推送），属 gate 上下文配置",
+      "lines": 124,
+      "bytes": 6079,
+      "doc": "项目开工必读清单（gate 自动推，不靠模型自己想起来）。",
+      "imports": [
+        "config"
+      ],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/quality.py",
+      "module": "app.quality",
+      "owner": "core",
+      "reason": "P3 有用率反馈 + P4 写入前词法去重，属记忆质量底座",
+      "lines": 108,
+      "bytes": 3800,
+      "doc": "P3 有用率反馈 + P4 写入前词法去重（零 DDL，JSONL）。",
+      "imports": [
+        "config",
+        "jsonl"
+      ],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/query_clean.py",
+      "module": "app.query_clean",
+      "owner": "core",
+      "reason": "检索前查询清洗，属检索底座",
+      "lines": 150,
+      "bytes": 6795,
+      "doc": "query_clean.py — 检索前的查询清洗（2026-11-30 定）。",
+      "imports": [],
+      "tables": [
+        "gate_log"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/ranking.py",
+      "module": "app.ranking",
+      "owner": "core",
+      "reason": "检索排序层，属检索底座",
+      "lines": 216,
+      "bytes": 9443,
+      "doc": "排序层（t-20261201-256712）：召回层不动，候选池内重排。",
+      "imports": [],
+      "tables": [
+        "doc"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/rules.py",
+      "module": "app.rules",
+      "owner": "core",
+      "reason": "规则/经验权重层（JSONL），属规则底座",
+      "lines": 231,
+      "bytes": 9487,
+      "doc": "规则 / 经验权重层（零 DDL，JSONL）。",
+      "imports": [
+        "config",
+        "jsonl",
+        "supersede"
+      ],
+      "tables": [
+        "supersede"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/service.py",
+      "module": "app.service",
+      "owner": "core",
+      "reason": "核心记忆服务（文档/会话/实体/检索/gate 主实现，4878 行）",
+      "lines": 4878,
+      "bytes": 239954,
+      "doc": "",
+      "imports": [
+        "actions",
+        "agent_pipeline",
+        "config",
+        "conv_tools",
+        "core",
+        "doc_version",
+        "fly_telemetry",
+        "history",
+        "issues",
+        "jsonl",
+        "observation",
+        "projects",
+        "quality",
+        "query_clean",
+        "rules",
+        "supersede",
+        "todo_store",
+        "visibility"
+      ],
+      "tables": [
+        "api_key",
+        "app_user",
+        "content_grant",
+        "content_policy",
+        "conv",
+        "conv_message",
+        "conv_message_all",
+        "doc",
+        "doc_current",
+        "edge",
+        "entity",
+        "gate_log",
+        "graph_edge",
+        "graph_node",
+        "idea",
+        "idea_step",
+        "item_state",
+        "ledger",
+        "live_event",
+        "plan_entitlement",
+        "prompt_template",
+        "queue_item",
+        "subscription",
+        "supersede",
+        "todo",
+        "usage_counter"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/session_sources.py",
+      "module": "app.session_sources",
+      "owner": "core",
+      "reason": "会话采集纯解析层（Pi/Paseo/妙手），属会话 ingest",
+      "lines": 536,
+      "bytes": 22389,
+      "doc": "会话采集纯解析层：Pi / Paseo / 妙手（CatPaw），不碰 PG（写库在 tools/sync_sessions.py）。",
+      "imports": [],
+      "tables": [
+        "conv",
+        "conv_message"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/sessions.py",
+      "module": "app.sessions",
+      "owner": "core",
+      "reason": "会话状态机（归类/合并/复盘），属会话记忆面",
+      "lines": 298,
+      "bytes": 12158,
+      "doc": "会话状态机（2026-11-20）：让「已归类 / 已合并 / 已复盘」可查。",
+      "imports": [
+        "config",
+        "issues"
+      ],
+      "tables": [
+        "conv",
+        "doc",
+        "item_state"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/skills.py",
+      "module": "app.skills",
+      "owner": "work",
+      "reason": "Skill 库（数据库真源/元数据/审计），属技能域",
+      "lines": 881,
+      "bytes": 44660,
+      "doc": "Skill 库：把 AI 技能从「本地文件目录」升级为「数据库真源 + 元数据 + 审计 + 按需加载」。",
+      "imports": [
+        "config",
+        "console",
+        "skills_api",
+        "task_board"
+      ],
+      "tables": [
+        "doc",
+        "skill",
+        "skill_hit"
+      ],
+      "custom_route_mentions": 9
+    },
+    {
+      "path": "app/skills_api.py",
+      "module": "app.skills_api",
+      "owner": "work",
+      "reason": "Skill 库 HTTP 端点，属技能域",
+      "lines": 152,
+      "bytes": 5657,
+      "doc": "Skill 库的 HTTP 端点（面板用 + 脚本用）。",
+      "imports": [
+        "skills",
+        "task_board"
+      ],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/skills_mcp.py",
+      "module": "app.skills_mcp",
+      "owner": "work",
+      "reason": "Skill 库 MCP 工具，属技能域",
+      "lines": 106,
+      "bytes": 5801,
+      "doc": "Skill 库的 MCP 工具：让 AI 在干活时能「按需发现 → 按需加载」。",
+      "imports": [
+        "skills"
+      ],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/supersede.py",
+      "module": "app.supersede",
+      "owner": "core",
+      "reason": "supersede 作废机制，属记忆底座",
+      "lines": 105,
+      "bytes": 4441,
+      "doc": "supersede 机制（零 DDL，2026-11-17）。",
+      "imports": [
+        "config",
+        "history",
+        "jsonl"
+      ],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/sys_delete_api.py",
+      "module": "app.sys_delete_api",
+      "owner": "core",
+      "reason": "预删除台账 API（sys_delete），属删除/回收底座",
+      "lines": 322,
+      "bytes": 14292,
+      "doc": "预删除台账 API（sys_delete）。",
+      "imports": [
+        "config",
+        "console",
+        "json_out",
+        "task_board"
+      ],
+      "tables": [
+        "agent_job",
+        "collab_event",
+        "conv",
+        "conv_message",
+        "doc",
+        "edge",
+        "entity",
+        "extract",
+        "graph_edge",
+        "graph_node",
+        "queue_item",
+        "rsi_metric",
+        "rsi_plan",
+        "sys_delete"
+      ],
+      "custom_route_mentions": 8
+    },
+    {
+      "path": "app/task_board.py",
+      "module": "app.task_board",
+      "owner": "work",
+      "reason": "任务看板读写 + console API，属任务工作流",
+      "lines": 608,
+      "bytes": 28756,
+      "doc": "任务看板：`mem.task_board` 读写 + `/console/api/tasks*` 三个端点。",
+      "imports": [
+        "config",
+        "console_auth",
+        "json_out",
+        "service"
+      ],
+      "tables": [
+        "item_state",
+        "queue_item",
+        "task",
+        "task_board",
+        "task_event",
+        "todo",
+        "v_task_board_col"
+      ],
+      "custom_route_mentions": 5
+    },
+    {
+      "path": "app/team_crew.py",
+      "module": "app.team_crew",
+      "owner": "work",
+      "reason": "岗位→员工实例池 + 接待队列，属团队协作",
+      "lines": 357,
+      "bytes": 15590,
+      "doc": "岗位 → 员工实例池 + 接待流程队列（2026-12-21 P1：多老大并行接待）。",
+      "imports": [
+        "config",
+        "console",
+        "task_board"
+      ],
+      "tables": [
+        "post",
+        "team_crew",
+        "team_flow"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/team_engine.py",
+      "module": "app.team_engine",
+      "owner": "work",
+      "reason": "团队群聊引擎（Manager-Workers），属团队协作",
+      "lines": 1502,
+      "bytes": 74604,
+      "doc": "团队群聊引擎（Manager-Workers · 语义理解版，2026-12-20）。",
+      "imports": [
+        "collab",
+        "config",
+        "console",
+        "json_out",
+        "llm_config",
+        "service",
+        "task_board",
+        "team_crew",
+        "team_ws"
+      ],
+      "tables": [
+        "ai_roster",
+        "collab_task",
+        "org_post",
+        "post",
+        "post_holder",
+        "team_crew",
+        "team_member",
+        "team_message",
+        "team_room"
+      ],
+      "custom_route_mentions": 16
+    },
+    {
+      "path": "app/team_ws.py",
+      "module": "app.team_ws",
+      "owner": "work",
+      "reason": "团队房间 WebSocket + 跨副本中继，属团队协作",
+      "lines": 347,
+      "bytes": 13374,
+      "doc": "团队房间 WebSocket（P2 · t-20261221-aa2079）。",
+      "imports": [
+        "config",
+        "console",
+        "console_auth",
+        "task_board"
+      ],
+      "tables": [
+        "team_ws_ticket"
+      ],
+      "custom_route_mentions": 1
+    },
+    {
+      "path": "app/test_report_tools.py",
+      "module": "app.test_report_tools",
+      "owner": "work",
+      "reason": "MCP test_report 工具（测试/验收报告），属任务验收工作流",
+      "lines": 108,
+      "bytes": 4797,
+      "doc": "MCP test_report tools (t-20261202-22d80f): save/get/list.",
+      "imports": [
+        "collab",
+        "config"
+      ],
+      "tables": [
+        "test_report"
+      ],
+      "custom_route_mentions": 1
+    },
+    {
+      "path": "app/themes.py",
+      "module": "app.themes",
+      "owner": "core",
+      "reason": "主题（theme）稳定分类，属记忆分类底座",
+      "lines": 165,
+      "bytes": 6217,
+      "doc": "主题（theme）：比事项粗一级的**稳定**分类（2026-11-20）。",
+      "imports": [
+        "config",
+        "issues"
+      ],
+      "tables": [
+        "doc"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/todo_store.py",
+      "module": "app.todo_store",
+      "owner": "work",
+      "reason": "待办统一存 growth.time_entry，属个人待办业务",
+      "lines": 227,
+      "bytes": 8977,
+      "doc": "待办统一存到 growth.time_entry：网页时间线、MCP、账本是同一张表。",
+      "imports": [
+        "config"
+      ],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/trash_routes.py",
+      "module": "app.trash_routes",
+      "owner": "core",
+      "reason": "回收站路由注册，属 trash 底座",
+      "lines": 60,
+      "bytes": 2755,
+      "doc": "回收站路由注册（t-20261202-a8ddbf）：面板「回收站」页的后端接口。",
+      "imports": [
+        "json_out",
+        "trash_tools"
+      ],
+      "tables": [
+        "task_event",
+        "tombstone"
+      ],
+      "custom_route_mentions": 5
+    },
+    {
+      "path": "app/trash_tools.py",
+      "module": "app.trash_tools",
+      "owner": "core",
+      "reason": "回收站汇总/还原/彻底删除，属 trash 底座",
+      "lines": 240,
+      "bytes": 11944,
+      "doc": "回收站（每日复盘）：待删候选汇总 / 还原 / 彻底删除（软删可回滚，物理删需二次确认 + 审计）。",
+      "imports": [
+        "config",
+        "console",
+        "supersede",
+        "task_board"
+      ],
+      "tables": [
+        "conv",
+        "conv_message",
+        "doc",
+        "gate_log",
+        "item_state",
+        "task_event",
+        "task_run_log",
+        "tombstone"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/vec_recall.py",
+      "module": "app.vec_recall",
+      "owner": "core",
+      "reason": "向量召回层，属检索底座",
+      "lines": 136,
+      "bytes": 5645,
+      "doc": "向量召回层（t-20261202-602c16）：只管「召回更多相关候选」，不动排序权重（那是",
+      "imports": [],
+      "tables": [
+        "doc"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/vector_queue.py",
+      "module": "app.vector_queue",
+      "owner": "core",
+      "reason": "向量两段式文件队列，属检索索引管线",
+      "lines": 144,
+      "bytes": 5129,
+      "doc": "向量两段式文件队列（t-20261208-227903）：A 识别落 embedded-*.jsonl，B 写库移 written/failed。",
+      "imports": [],
+      "tables": [
+        "entity"
+      ],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/visibility.py",
+      "module": "app.visibility",
+      "owner": "core",
+      "reason": "统一可见性出口（supersede 过滤），属记忆底座",
+      "lines": 42,
+      "bytes": 1941,
+      "doc": "统一可见性出口：被 supersede 的文档在检索面必须一致地不出现。",
+      "imports": [
+        "supersede"
+      ],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/work_mode.py",
+      "module": "app.work_mode",
+      "owner": "work",
+      "reason": "工作模式单一真源（free/decision），属协作工作模式",
+      "lines": 373,
+      "bytes": 17277,
+      "doc": "工作模式单一真源：自由模式 free / 决策模式 decision（t-20261207-63bca4）。",
+      "imports": [
+        "config",
+        "json_out",
+        "task_board"
+      ],
+      "tables": [
+        "ask",
+        "collab_event",
+        "item_state"
+      ],
+      "custom_route_mentions": 3
+    },
+    {
+      "path": "app/work_window.py",
+      "module": "app.work_window",
+      "owner": "work",
+      "reason": "用户时段口径（看板优先级/工作时段），属任务调度口径",
+      "lines": 114,
+      "bytes": 4059,
+      "doc": "用户的时段口径（2026-11-29 用户原话定的看板规则）。",
+      "imports": [],
+      "tables": [],
+      "custom_route_mentions": 0
+    },
+    {
+      "path": "app/writeback_routes.py",
+      "module": "app.writeback_routes",
+      "owner": "work",
+      "reason": "写回缺口上报/查询（task_event），属任务写回工作流",
+      "lines": 61,
+      "bytes": 2891,
+      "doc": "写回缺口上报与查询（t-20261202-82323c）。",
+      "imports": [
+        "json_out",
+        "task_board"
+      ],
+      "tables": [
+        "task_event"
+      ],
+      "custom_route_mentions": 3
+    }
+  ],
+  "tools": [
+    {
+      "name": "search",
+      "owner": "core",
+      "reason": "记忆检索主入口",
+      "defined_in": "app/mcp_server.py",
+      "line": 196,
+      "doc": "Search personal memory (scope=personal), public CMS/X (scope=public), or both (auto)."
+    },
+    {
+      "name": "mem_doc_list",
+      "owner": "core",
+      "reason": "文档确定性列举",
+      "defined_in": "app/mcp_server.py",
+      "line": 218,
+      "doc": "列文档（只读，t-20261202-34da4e）：按 kind / path 前缀确定性列举，补 search 之外的「全量清单」。"
+    },
+    {
+      "name": "rel_link",
+      "owner": "core",
+      "reason": "实体关系边写入",
+      "defined_in": "app/mcp_server.py",
+      "line": 234,
+      "doc": "建实体关系边（写，t-20261202-34da4e；词表+校验补强 t-20261202-6b2333）：src --relation--> dst。"
+    },
+    {
+      "name": "rel_update",
+      "owner": "core",
+      "reason": "实体关系边修改",
+      "defined_in": "app/mcp_server.py",
+      "line": 254,
+      "doc": "改实体关系边（写，t-20261202-6b2333）：只改 relation / weight，端点不可变。"
+    },
+    {
+      "name": "rel_unlink",
+      "owner": "core",
+      "reason": "实体关系边删除",
+      "defined_in": "app/mcp_server.py",
+      "line": 271,
+      "doc": "删实体关系边（写，t-20261202-34da4e）：relation 留空=删这对节点间所有 relation。"
+    },
+    {
+      "name": "rel_list",
+      "owner": "core",
+      "reason": "实体关系边列举",
+      "defined_in": "app/mcp_server.py",
+      "line": 281,
+      "doc": "列实体关系边（只读，t-20261202-34da4e；过滤扩展 t-20261202-6b2333）。"
+    },
+    {
+      "name": "remember",
+      "owner": "core",
+      "reason": "写入一条记忆/决策",
+      "defined_in": "app/mcp_server.py",
+      "line": 296,
+      "doc": "【做完必须写回】Save one memory/decision for the current user. Returns the new path/id."
+    },
+    {
+      "name": "stats",
+      "owner": "core",
+      "reason": "用户记忆统计",
+      "defined_in": "app/mcp_server.py",
+      "line": 331,
+      "doc": "Per-user document/conversation counts, tools used, and kinds. Unknown metrics are null."
+    },
+    {
+      "name": "whoami",
+      "owner": "core",
+      "reason": "解析当前 API key 用户",
+      "defined_in": "app/mcp_server.py",
+      "line": 341,
+      "doc": "Return the user resolved from the API key."
+    },
+    {
+      "name": "help",
+      "owner": "core",
+      "reason": "记忆服务工具选型引导（服务自省）",
+      "defined_in": "app/mcp_server.py",
+      "line": 351,
+      "doc": "工具选型引导：不知道用 search / conv_search / conv_get 哪个时先调它。"
+    },
+    {
+      "name": "capabilities",
+      "owner": "core",
+      "reason": "服务能力清单（服务自省）",
+      "defined_in": "app/mcp_server.py",
+      "line": 363,
+      "doc": "返回服务能力清单（工具、检索链路、身份口径），给客户端做选型。"
+    },
+    {
+      "name": "doc_get",
+      "owner": "core",
+      "reason": "读取记忆正文",
+      "defined_in": "app/mcp_server.py",
+      "line": 372,
+      "doc": "Read one memory's full body by path (search only returns a snippet)."
+    },
+    {
+      "name": "review",
+      "owner": "core",
+      "reason": "待审记忆自审（pass/reject/force）",
+      "defined_in": "app/mcp_server.py",
+      "line": 382,
+      "doc": "AI 自审一条待审记忆：pass 转正 / reject 打回 / force 跳过检查（须 reason）。"
+    },
+    {
+      "name": "rule_set",
+      "owner": "core",
+      "reason": "记忆提权为规则",
+      "defined_in": "app/mcp_server.py",
+      "line": 392,
+      "doc": "AI 把已存在的记忆提权成规则：调 priority/pin/project/topics，写入规则层。"
+    },
+    {
+      "name": "rule_list",
+      "owner": "core",
+      "reason": "列出规则/权重",
+      "defined_in": "app/mcp_server.py",
+      "line": 405,
+      "doc": "列出当前用户生效的规则/权重（include_all=true 连未批准的一起看）。"
+    },
+    {
+      "name": "collab_task_list",
+      "owner": "work",
+      "reason": "协作任务列表",
+      "defined_in": "app/mcp_server.py",
+      "line": 633,
+      "doc": "列出当前用户的协作任务（只读）。"
+    },
+    {
+      "name": "collab_task_claim",
+      "owner": "work",
+      "reason": "认领协作任务",
+      "defined_in": "app/mcp_server.py",
+      "line": 661,
+      "doc": "认领协作任务（写操作，原子防重 + 依赖前置校验）。"
+    },
+    {
+      "name": "task_deps",
+      "owner": "work",
+      "reason": "任务依赖查询",
+      "defined_in": "app/mcp_server.py",
+      "line": 685,
+      "doc": "列任务依赖（只读，t-20261202-b2f346）。"
+    },
+    {
+      "name": "collab_task_heartbeat",
+      "owner": "work",
+      "reason": "任务心跳",
+      "defined_in": "app/mcp_server.py",
+      "line": 702,
+      "doc": "给正在执行的任务续心跳（写操作，归属校验）。"
+    },
+    {
+      "name": "collab_task_finish",
+      "owner": "work",
+      "reason": "任务收口",
+      "defined_in": "app/mcp_server.py",
+      "line": 719,
+      "doc": "收口协作任务（写操作，ok=true 置 done / ok=false 走失败改派）。"
+    },
+    {
+      "name": "collab_task_review_reject",
+      "owner": "work",
+      "reason": "验收打回并生成修复子卡",
+      "defined_in": "app/mcp_server.py",
+      "line": 750,
+      "doc": "验收打回（写操作）：独立验收方判卡不通过 → 写 audit_reject + 生成修复子卡。"
+    },
+    {
+      "name": "run_log_list",
+      "owner": "work",
+      "reason": "任务执行日志",
+      "defined_in": "app/mcp_server.py",
+      "line": 768,
+      "doc": "任务执行日志（只读）：按任务时间线展示 run_log（时间/AI/模型/工具/完成项/"
+    },
+    {
+      "name": "collab_task_progress",
+      "owner": "work",
+      "reason": "任务过程进度上报",
+      "defined_in": "app/mcp_server.py",
+      "line": 796,
+      "doc": "过程进度上报（写操作，归属校验）：追加 run_log progress 行。"
+    },
+    {
+      "name": "collab_task_register",
+      "owner": "work",
+      "reason": "登记协作任务",
+      "defined_in": "app/mcp_server.py",
+      "line": 815,
+      "doc": "登记一条协作任务（写操作，复用 collab.task_create，不新造状态机）。"
+    },
+    {
+      "name": "collab_task_update",
+      "owner": "work",
+      "reason": "修改任务元信息/ROI",
+      "defined_in": "app/mcp_server.py",
+      "line": 866,
+      "doc": "修改任务元信息（写，t-20261202-892b04）：importance/urgency 改完立即重算"
+    },
+    {
+      "name": "collab_tasks_detail",
+      "owner": "work",
+      "reason": "任务列表+最近执行摘要",
+      "defined_in": "app/mcp_server.py",
+      "line": 882,
+      "doc": "任务列表+最近执行摘要（只读，t-20261202-892b04）：sort=roi（默认）/updated/deadline。"
+    },
+    {
+      "name": "collab_task_get",
+      "owner": "work",
+      "reason": "单卡详情",
+      "defined_in": "app/mcp_server.py",
+      "line": 895,
+      "doc": "单卡详情一步取回（只读，t-20261202-22a75d）：新开会话不用人复述任务。"
+    },
+    {
+      "name": "task_context",
+      "owner": "work",
+      "reason": "任务详情+关联文档展开",
+      "defined_in": "app/mcp_server.py",
+      "line": 914,
+      "doc": "任务详情 + 关联文档展开（只读，t-20261202-22a75d）。"
+    },
+    {
+      "name": "idea_add",
+      "owner": "work",
+      "reason": "记录思路",
+      "defined_in": "app/mcp_server.py",
+      "line": 1006,
+      "doc": "Record an idea (status=open). 思路沉淀闭环：source_ai/task_id/run_log_ref"
+    },
+    {
+      "name": "idea_list",
+      "owner": "work",
+      "reason": "思路列表",
+      "defined_in": "app/mcp_server.py",
+      "line": 1018,
+      "doc": "List ideas, optionally by status / task_id / source_ai (思路沉淀闭环)。"
+    },
+    {
+      "name": "idea_breakdown",
+      "owner": "work",
+      "reason": "思路拆解步骤",
+      "defined_in": "app/mcp_server.py",
+      "line": 1028,
+      "doc": "Append breakdown steps to an idea and move it to planned."
+    },
+    {
+      "name": "idea_decide",
+      "owner": "work",
+      "reason": "记录思路决策",
+      "defined_in": "app/mcp_server.py",
+      "line": 1037,
+      "doc": "Record the user's decision for an idea; status planned/executing/review/done."
+    },
+    {
+      "name": "idea_update",
+      "owner": "work",
+      "reason": "推进思路状态",
+      "defined_in": "app/mcp_server.py",
+      "line": 1046,
+      "doc": "Move an idea to another status."
+    },
+    {
+      "name": "idea_steps",
+      "owner": "work",
+      "reason": "思路步骤列表",
+      "defined_in": "app/mcp_server.py",
+      "line": 1055,
+      "doc": "List breakdown steps for one idea."
+    },
+    {
+      "name": "idea_to_todos",
+      "owner": "work",
+      "reason": "思路步骤转待办",
+      "defined_in": "app/mcp_server.py",
+      "line": 1064,
+      "doc": "Turn pending idea steps into todos."
+    },
+    {
+      "name": "todo_add",
+      "owner": "work",
+      "reason": "新增待办",
+      "defined_in": "app/mcp_server.py",
+      "line": 1073,
+      "doc": "Add a todo. due_at is ISO time, e.g. 2026-11-14T09:00:00+08:00."
+    },
+    {
+      "name": "todo_list",
+      "owner": "work",
+      "reason": "待办列表",
+      "defined_in": "app/mcp_server.py",
+      "line": 1085,
+      "doc": "List todos, optionally by status (pending/doing/done/canceled)."
+    },
+    {
+      "name": "todo_update",
+      "owner": "work",
+      "reason": "更新待办",
+      "defined_in": "app/mcp_server.py",
+      "line": 1094,
+      "doc": "Update a todo: status/title/detail/due_at/priority/project."
+    },
+    {
+      "name": "ledger_add",
+      "owner": "work",
+      "reason": "记账一笔",
+      "defined_in": "app/mcp_server.py",
+      "line": 1104,
+      "doc": "Record an expense/income. amount can be negative for refunds; occurred_at is ISO time."
+    },
+    {
+      "name": "ledger_list",
+      "owner": "work",
+      "reason": "账目列表",
+      "defined_in": "app/mcp_server.py",
+      "line": 1114,
+      "doc": "List ledger entries, newest first."
+    },
+    {
+      "name": "ledger_summary",
+      "owner": "work",
+      "reason": "账目汇总",
+      "defined_in": "app/mcp_server.py",
+      "line": 1123,
+      "doc": "Sum expenses for today/month/all, with category breakdown."
+    },
+    {
+      "name": "related",
+      "owner": "core",
+      "reason": "权限感知的相关节点检索",
+      "defined_in": "app/mcp_server.py",
+      "line": 1132,
+      "doc": "Permission-aware related nodes (article/book/resource/personal doc)."
+    },
+    {
+      "name": "me_entitlements",
+      "owner": "shared",
+      "reason": "用户套餐/配额/到期（内容权限计费面，边界模糊暂归 shared）",
+      "defined_in": "app/mcp_server.py",
+      "line": 1155,
+      "doc": "Current user's plan, capabilities, quotas and expiry."
+    },
+    {
+      "name": "check_access",
+      "owner": "shared",
+      "reason": "内容访问权限检查（权限计费面）",
+      "defined_in": "app/mcp_server.py",
+      "line": 1164,
+      "doc": "Check whether the current user may view a content item; returns reason/upgrade."
+    },
+    {
+      "name": "consume",
+      "owner": "shared",
+      "reason": "配额原子扣减（权限计费面）",
+      "defined_in": "app/mcp_server.py",
+      "line": 1173,
+      "doc": "Atomically consume one quota (search/ai_chat/download/article_read)."
+    },
+    {
+      "name": "conv_list",
+      "owner": "core",
+      "reason": "会话列表",
+      "defined_in": "app/mcp_server.py",
+      "line": 1380,
+      "doc": "List conversations by time window (since/until: 2h, today, ISO); newest first."
+    },
+    {
+      "name": "conv_search",
+      "owner": "core",
+      "reason": "会话内消息检索",
+      "defined_in": "app/mcp_server.py",
+      "line": 1392,
+      "doc": "Search inside conversation messages by keyword; returns seq/role/at/snippet/context/anchor."
+    },
+    {
+      "name": "conv_get",
+      "owner": "core",
+      "reason": "按 id 读取会话消息",
+      "defined_in": "app/mcp_server.py",
+      "line": 1412,
+      "doc": "Read a conversation's messages from omnihist by id and optional time window."
+    },
+    {
+      "name": "ingest_event",
+      "owner": "core",
+      "reason": "即时采集一轮对话边界",
+      "defined_in": "app/mcp_server.py",
+      "line": 1491,
+      "doc": "Capture one turn boundary (user prompt or assistant answer) immediately."
+    },
+    {
+      "name": "gate",
+      "owner": "core",
+      "reason": "任务第一步记忆门控（规则/事项/文档）",
+      "defined_in": "app/mcp_server.py",
+      "line": 1525,
+      "doc": "【每个任务第一步必调】先取规则/红线、事项导航与相关文档，再动手。"
+    },
+    {
+      "name": "growth_log",
+      "owner": "work",
+      "reason": "一句话记时间账",
+      "defined_in": "app/mcp_server.py",
+      "line": 1639,
+      "doc": "One sentence into the time ledger. Returns a draft; confirm=true saves it."
+    },
+    {
+      "name": "growth_add",
+      "owner": "work",
+      "reason": "保存已解析时间账条目",
+      "defined_in": "app/mcp_server.py",
+      "line": 1653,
+      "doc": "Save an already-parsed ledger entry — the caller does the language parsing, not this server."
+    },
+    {
+      "name": "growth_day",
+      "owner": "work",
+      "reason": "按天列时间账",
+      "defined_in": "app/mcp_server.py",
+      "line": 1698,
+      "doc": "List the time ledger for one day (YYYY-MM-DD, default today)."
+    },
+    {
+      "name": "growth_parse",
+      "owner": "work",
+      "reason": "时间账解析预演",
+      "defined_in": "app/mcp_server.py",
+      "line": 1708,
+      "doc": "Dry-run the one-sentence parser: shows what would be recorded, writes nothing."
+    },
+    {
+      "name": "growth_block_add",
+      "owner": "work",
+      "reason": "记录时间块",
+      "defined_in": "app/mcp_server.py",
+      "line": 1765,
+      "doc": "记一个时间块（一句话一段，写 growth.activity_log，唯一真源）。"
+    },
+    {
+      "name": "pending",
+      "owner": "core",
+      "reason": "待审积压统计",
+      "defined_in": "app/mcp_server.py",
+      "line": 1932,
+      "doc": "Pending backlog: how many memories wait for review and how old the oldest one is."
+    },
+    {
+      "name": "doc_history",
+      "owner": "core",
+      "reason": "文档变更时间线（哈希链）",
+      "defined_in": "app/mcp_server.py",
+      "line": 1941,
+      "doc": "Read one document's change timeline (append-only JSONL + hash chain, v3 雏形)."
+    },
+    {
+      "name": "history_verify",
+      "owner": "core",
+      "reason": "校验文档历史哈希链",
+      "defined_in": "app/mcp_server.py",
+      "line": 1951,
+      "doc": "Verify the whole doc_history hash chain; returns first_bad when someone tampered with a line."
+    },
+    {
+      "name": "feedback",
+      "owner": "core",
+      "reason": "记录记忆有用率反馈",
+      "defined_in": "app/mcp_server.py",
+      "line": 1960,
+      "doc": "Record whether a memory doc was useful (P3, append-only JSONL). Shows up as stats().feedback_7d."
+    },
+    {
+      "name": "core",
+      "owner": "core",
+      "reason": "常驻记忆标记（gate 必推）",
+      "defined_in": "app/mcp_server.py",
+      "line": 1975,
+      "doc": "Mark a memory as always-on in gate() (P5, zero-DDL JSONL registry)."
+    },
+    {
+      "name": "observation",
+      "owner": "core",
+      "reason": "Observation 存储查看",
+      "defined_in": "app/mcp_server.py",
+      "line": 1993,
+      "doc": "Inspect the Observation store (2026-11-18): what is active, superseded, and why."
+    },
+    {
+      "name": "research",
+      "owner": "work",
+      "reason": "多源调研（外部并发检索）",
+      "defined_in": "app/mcp_server.py",
+      "line": 2188,
+      "doc": "多源调研：一次调用并发搜多个外部源（B站/YouTube/GitHub/…，只读、无密钥）。"
+    },
+    {
+      "name": "memory_maintain",
+      "owner": "work",
+      "reason": "跑一轮记忆维护（编排工作流）",
+      "defined_in": "app/mcp_server.py",
+      "line": 2274,
+      "doc": "跑一轮记忆维护：会话归类 → 树整理 → 树清理 →（可选）AI 策展。"
+    },
+    {
+      "name": "memory_actions",
+      "owner": "work",
+      "reason": "自动动作面板数据源",
+      "defined_in": "app/mcp_server.py",
+      "line": 2290,
+      "doc": "看每个自动动作的时机、开关、最近一次执行与成功率（动作面板的数据源）。"
+    },
+    {
+      "name": "memory_attach",
+      "owner": "core",
+      "reason": "把事项挂到事项树分支",
+      "defined_in": "app/mcp_server.py",
+      "line": 2304,
+      "doc": "把一条已存在的事项挂到事项树的某个分支（语义归位）。"
+    },
+    {
+      "name": "memory_tree",
+      "owner": "core",
+      "reason": "事项树结构查看",
+      "defined_in": "app/mcp_server.py",
+      "line": 2335,
+      "doc": "看事项树的当前结构（path / 标题 / 挂了多少条），判断碎片该归哪一支时用。"
+    },
+    {
+      "name": "memory_review_mark",
+      "owner": "work",
+      "reason": "每日复盘收尾记录",
+      "defined_in": "app/mcp_server.py",
+      "line": 2349,
+      "doc": "复盘完成后记一笔（每天定时复盘的最后一步）。"
+    }
+  ],
+  "edges": [
+    {
+      "from": "app/actions.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/actions.py",
+      "to": "app/jsonl.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/agent_jobs_api.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/agent_jobs_api.py",
+      "to": "app/console.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/agent_jobs_api.py",
+      "to": "app/json_out.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/agent_jobs_api.py",
+      "to": "app/task_board.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/agent_pipeline.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/agent_pipeline.py",
+      "to": "app/llm_config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/agent_pipeline.py",
+      "to": "app/observation.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/agent_pipeline.py",
+      "to": "app/pipeline_config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/apikey_crypto.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/archive_tools.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/archive_tools.py",
+      "to": "app/doc_version.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/archive_tools.py",
+      "to": "app/service.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/archive_tools.py",
+      "to": "app/supersede.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/archive_tools.py",
+      "to": "app/task_board.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/asks.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/asks.py",
+      "to": "app/console.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/asks.py",
+      "to": "app/console_auth.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/asks.py",
+      "to": "app/json_out.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/asks.py",
+      "to": "app/task_board.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/asks.py",
+      "to": "app/work_mode.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/asks.py",
+      "to": "app/work_window.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/boot.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/client_device.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/client_device.py",
+      "to": "app/console.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/client_device.py",
+      "to": "app/json_out.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/client_device.py",
+      "to": "app/service.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/collab.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/collab.py",
+      "to": "app/console.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/collab.py",
+      "to": "app/handover_tools.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/collab.py",
+      "to": "app/json_out.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/collab.py",
+      "to": "app/task_board.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/compat.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/compat_coverage.py",
+      "to": "app/asks.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/compat_coverage.py",
+      "to": "app/compat.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/compat_coverage.py",
+      "to": "app/compat_rules.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/compat_coverage.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/compat_rules.py",
+      "to": "app/compat.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/compat_rules.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/console.py",
+      "to": "app/compat.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/console.py",
+      "to": "app/compat_coverage.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/console.py",
+      "to": "app/compat_rules.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/console.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/console.py",
+      "to": "app/conv_tools.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/console.py",
+      "to": "app/doc_version.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/console.py",
+      "to": "app/json_out.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/console.py",
+      "to": "app/mcp_audit.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/console.py",
+      "to": "app/service.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/console_auth.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/console_auth.py",
+      "to": "app/service.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/context_plan.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/context_plan.py",
+      "to": "app/json_out.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/context_plan.py",
+      "to": "app/service.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/conv_tools.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/conv_tools.py",
+      "to": "app/llm_config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/conv_tools.py",
+      "to": "app/llm_panel_source.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/conv_tools.py",
+      "to": "app/session_sources.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/core.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/core.py",
+      "to": "app/jsonl.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/curator.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/curator.py",
+      "to": "app/growth_llm.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/curator.py",
+      "to": "app/llm_config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/doc_version.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/doc_version.py",
+      "to": "app/jsonl.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/doc_version.py",
+      "to": "app/service.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/flow_tools.py",
+      "to": "app/collab.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/flow_tools.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/fly_telemetry.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/growth_llm.py",
+      "to": "app/llm_config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/growth_log.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/growth_log.py",
+      "to": "app/growth_llm.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/handover_tools.py",
+      "to": "app/collab.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/handover_tools.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/history.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/history.py",
+      "to": "app/jsonl.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/issues.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/issues.py",
+      "to": "app/jsonl.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/issues.py",
+      "to": "app/observation.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/issues.py",
+      "to": "app/quality.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/issues.py",
+      "to": "app/service.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/issues.py",
+      "to": "app/supersede.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/issues.py",
+      "to": "app/themes.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/keys.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/keys_console.py",
+      "to": "app/console_auth.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/keys_console.py",
+      "to": "app/keys.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/llm_config.py",
+      "to": "app/apikey_crypto.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/llm_config.py",
+      "to": "app/llm_panel_source.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/llm_panel_source.py",
+      "to": "app/apikey_crypto.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/llm_panel_source.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/llm_panel_source.py",
+      "to": "app/llm_config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/maintenance.py",
+      "to": "app/actions.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/maintenance.py",
+      "to": "app/curator.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/maintenance.py",
+      "to": "app/issues.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/maintenance.py",
+      "to": "app/sessions.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_audit.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_audit.py",
+      "to": "app/service.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/actions.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/actions_ui.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/agent_jobs_api.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/archive_tools.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/asks.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/client_device.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/collab.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/console.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/console_auth.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/context_plan.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/conv_tools.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/core.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/flow_tools.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/growth_log.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/handover_tools.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/history.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/issues.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/keys.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/keys_console.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/logging_setup.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/maintenance.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/mcp_audit.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/observation.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/org_supply.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/pipeline_api.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/post_tools.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/presets.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/quality.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/service.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/sessions.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/skills.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/skills_mcp.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/supersede.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/sys_delete_api.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/task_board.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/team_engine.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/test_report_tools.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/trash_routes.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/work_mode.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/mcp_server.py",
+      "to": "app/writeback_routes.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/nightly_runner.py",
+      "to": "app/work_window.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/observation.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/observation.py",
+      "to": "app/jsonl.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/observation.py",
+      "to": "app/quality.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/observation.py",
+      "to": "app/supersede.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/org_supply.py",
+      "to": "app/apikey_crypto.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/org_supply.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/org_supply.py",
+      "to": "app/console.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/org_supply.py",
+      "to": "app/json_out.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/org_supply.py",
+      "to": "app/task_board.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/pipeline_api.py",
+      "to": "app/apikey_crypto.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/pipeline_api.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/pipeline_api.py",
+      "to": "app/json_out.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/pipeline_api.py",
+      "to": "app/task_board.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/pipeline_api.py",
+      "to": "app/vector_queue.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/pipeline_config.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/post_tools.py",
+      "to": "app/collab.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/post_tools.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/presets.py",
+      "to": "app/console.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/presets.py",
+      "to": "app/task_board.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/projects.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/quality.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/quality.py",
+      "to": "app/jsonl.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/rules.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/rules.py",
+      "to": "app/jsonl.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/rules.py",
+      "to": "app/supersede.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/service.py",
+      "to": "app/actions.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/service.py",
+      "to": "app/agent_pipeline.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/service.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/service.py",
+      "to": "app/conv_tools.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/service.py",
+      "to": "app/core.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/service.py",
+      "to": "app/doc_version.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/service.py",
+      "to": "app/fly_telemetry.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/service.py",
+      "to": "app/history.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/service.py",
+      "to": "app/issues.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/service.py",
+      "to": "app/jsonl.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/service.py",
+      "to": "app/observation.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/service.py",
+      "to": "app/projects.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/service.py",
+      "to": "app/quality.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/service.py",
+      "to": "app/query_clean.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/service.py",
+      "to": "app/rules.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/service.py",
+      "to": "app/supersede.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/service.py",
+      "to": "app/todo_store.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/service.py",
+      "to": "app/visibility.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/sessions.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/sessions.py",
+      "to": "app/issues.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/skills.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/skills.py",
+      "to": "app/console.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/skills.py",
+      "to": "app/skills_api.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/skills.py",
+      "to": "app/task_board.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/skills_api.py",
+      "to": "app/skills.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/skills_api.py",
+      "to": "app/task_board.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/skills_mcp.py",
+      "to": "app/skills.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/supersede.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/supersede.py",
+      "to": "app/history.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/supersede.py",
+      "to": "app/jsonl.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/sys_delete_api.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/sys_delete_api.py",
+      "to": "app/console.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/sys_delete_api.py",
+      "to": "app/json_out.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/sys_delete_api.py",
+      "to": "app/task_board.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/task_board.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/task_board.py",
+      "to": "app/console_auth.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/task_board.py",
+      "to": "app/json_out.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/task_board.py",
+      "to": "app/service.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/team_crew.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/team_crew.py",
+      "to": "app/console.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/team_crew.py",
+      "to": "app/task_board.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/team_engine.py",
+      "to": "app/collab.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/team_engine.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/team_engine.py",
+      "to": "app/console.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/team_engine.py",
+      "to": "app/json_out.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/team_engine.py",
+      "to": "app/llm_config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/team_engine.py",
+      "to": "app/service.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/team_engine.py",
+      "to": "app/task_board.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/team_engine.py",
+      "to": "app/team_crew.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/team_engine.py",
+      "to": "app/team_ws.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/team_ws.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/team_ws.py",
+      "to": "app/console.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/team_ws.py",
+      "to": "app/console_auth.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/team_ws.py",
+      "to": "app/task_board.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/test_report_tools.py",
+      "to": "app/collab.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/test_report_tools.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/themes.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/themes.py",
+      "to": "app/issues.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/todo_store.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/trash_routes.py",
+      "to": "app/json_out.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/trash_routes.py",
+      "to": "app/trash_tools.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/trash_tools.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/trash_tools.py",
+      "to": "app/console.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/trash_tools.py",
+      "to": "app/supersede.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/trash_tools.py",
+      "to": "app/task_board.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/visibility.py",
+      "to": "app/supersede.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/work_mode.py",
+      "to": "app/config.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/work_mode.py",
+      "to": "app/json_out.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/work_mode.py",
+      "to": "app/task_board.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/writeback_routes.py",
+      "to": "app/json_out.py",
+      "kind": "import"
+    },
+    {
+      "from": "app/writeback_routes.py",
+      "to": "app/task_board.py",
+      "kind": "import"
+    }
+  ]
+}
