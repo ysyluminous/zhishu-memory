@@ -13,6 +13,8 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from app import console_auth, team_ws
+from app.config import DEFAULT_USER
+from app.task_board import _exec
 
 
 def _app() -> Starlette:
@@ -89,7 +91,12 @@ def test_ticket_is_one_shot(monkeypatch) -> None:
 
 
 def test_ticket_expiry_sweep() -> None:
+    """验收：过期票被清理，未过期票不受影响（票存 PG，双副本共享）。"""
     tok = team_ws.issue_ticket()
-    team_ws._tickets[tok] = 0.0          # 直接置为过期
+    assert tok, "ticket 发放失败（库不可用？）"
+    keep = team_ws.issue_ticket()
+    _exec("update mem.team_ws_ticket set expires_at = now() - interval '1 second' "
+          "where ticket = %s", (tok,))            # 直接把票置为过期
     assert team_ws.sweep_tickets() >= 1
-    assert team_ws._take_ticket(tok) == ""
+    assert team_ws._take_ticket(tok) == ""        # 已清理，不可再用
+    assert team_ws._take_ticket(keep) == DEFAULT_USER  # 未过期的票不受影响

@@ -15,8 +15,9 @@
 
 浏览器（wintool WebView）无法自定义 header，故另有一次性 ticket 通道：
 Rust 用 x-api-key 调 `/console/api/team/ws/ticket` 换票，前端拿 url 直连。
-ticket 只存在本进程内存、一次性、10 分钟过期 —— prod 双副本共享需要 sticky
-或外部存储，方案见状态文档（本轮本地单副本联调不受影响）。
+ticket 一次性、10 分钟过期，**落 PG 表 mem.team_ws_ticket**（2026-12-22 起）：
+prod 双副本共享，Traefik 把连接分到哪个副本都能校验/消费（此前存进程内存，
+跨副本必 403）。DDL 见 migrations/2026-12-22-team-ws-ticket.sql。
 """
 from __future__ import annotations
 
@@ -35,6 +36,8 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from . import console_auth, config
 from .config import DEFAULT_USER
+from .console import _one
+from .task_board import _exec
 
 
 class _HeaderView:
@@ -66,7 +69,17 @@ DEFAULT_ROOM = "team-default"
 _lock = threading.RLock()
 _conns: dict[str, set[WebSocket]] = defaultdict(set)
 _loop: asyncio.AbstractEventLoop | None = None
-_tickets: dict[str, float] = {}          # token -> 过期时间戳
+
+# ── ticket 表（与 migrations/2026-12-22-team-ws-ticket.sql 同口径；应用侧幂等自建）──
+# 生产以迁移文件为准；这里 if not exists 只为容器首启/本地跑测不依赖人工执行顺序。
+_TICKET_DDL = (
+    "create table if not exists mem.team_ws_ticket ("
+    "ticket text primary key, user_id text not null, "
+    "expires_at timestamptz not null)",
+    "create index if not exists team_ws_ticket_expires_idx "
+    "on mem.team_ws_ticket (expires_at)",
+)
+_ticket_schema_ready = False
 
 # ── 跨副本中继（prod 双副本：A 副本写入的消息要送到连在 B 副本的浏览器）──────
 # 每进程唯一来源标记：自己也 LISTEN 同一 channel，收到自己发的通知要跳过，
@@ -79,32 +92,64 @@ _listener_started = False
 
 # ── ticket（浏览器无自定义 header 的替代通道）────────────────────────────────
 
+def ensure_ticket_schema() -> bool:
+    """确保 ticket 表就绪（幂等；失败只告警，ticket 通道退化为不可用）。"""
+    global _ticket_schema_ready
+    if _ticket_schema_ready:
+        return True
+    try:
+        for sql in _TICKET_DDL:
+            _exec(sql)
+        _ticket_schema_ready = True
+    except Exception as exc:  # noqa: BLE001
+        log.warning("team ws ticket 表未就绪（%s），ticket 通道不可用", exc)
+    return _ticket_schema_ready
+
+
 def issue_ticket(user_id: str = DEFAULT_USER) -> str:
-    """发一张一次性连接票（供 wintool Rust 转发给 WebView）。"""
+    """发一张一次性连接票（供 wintool Rust 转发给 WebView）；写库失败回空串。"""
     tok = "tkt-" + secrets.token_urlsafe(24)
-    with _lock:
-        _tickets[tok] = time.time() + TICKET_TTL_SEC
+    if not ensure_ticket_schema():
+        return ""
+    try:
+        _exec(
+            "insert into mem.team_ws_ticket (ticket, user_id, expires_at) "
+            "values (%s, %s, now() + make_interval(secs => %s))",
+            (tok, user_id, TICKET_TTL_SEC),
+        )
+    except Exception:  # noqa: BLE001 —— 票发不出不许拖垮调用方
+        log.exception("issue ticket failed")
+        return ""
     return tok
 
 
 def _take_ticket(tok: str) -> str:
-    """验证并销毁（一次性，防重放）。返回 user_id 或空串。"""
+    """验证并原子销毁（一次性，防重放，任意副本可用）。返回 user_id 或空串。"""
     if not tok:
         return ""
-    with _lock:
-        exp = _tickets.pop(tok, None)
-    if not exp or exp < time.time():
+    if not ensure_ticket_schema():
         return ""
-    return DEFAULT_USER
+    try:
+        row = _one(
+            "delete from mem.team_ws_ticket "
+            "where ticket = %s and expires_at > now() returning user_id",
+            (tok,),
+        )
+    except Exception:  # noqa: BLE001
+        log.exception("take ticket failed")
+        return ""
+    return str((row or {}).get("user_id") or "")
 
 
 def sweep_tickets() -> int:
-    now = time.time()
-    with _lock:
-        dead = [k for k, v in _tickets.items() if v < now]
-        for k in dead:
-            _tickets.pop(k, None)
-    return len(dead)
+    """清掉过期票；返回清理条数。"""
+    if not ensure_ticket_schema():
+        return 0
+    try:
+        return _exec("delete from mem.team_ws_ticket where expires_at <= now()")
+    except Exception:  # noqa: BLE001
+        log.exception("sweep tickets failed")
+        return 0
 
 
 # ── 帧与鉴权 ────────────────────────────────────────────────────────────────

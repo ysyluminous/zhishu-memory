@@ -1479,6 +1479,9 @@ def register_team(mcp) -> None:
         """WS 换票：浏览器（wintool WebView）不能自定义 header，Rust 侧拿
         x-api-key 调这里换一次性 ticket，把 path 拼到自己的 mem base 后给前端直连。"""
         tok = team_ws.issue_ticket()
+        if not tok:
+            return JSONResponse({"ok": False, "error": "ticket 发放失败（库不可用？）",
+                                 "kind": "server"}, status_code=503)
         path = f"/console/api/team/ws?room={DEFAULT_ROOM}&ticket={tok}"
         return JSONResponse({"ok": True, "ticket": tok, "path": path,
                              "expires_in": team_ws.TICKET_TTL_SEC})
