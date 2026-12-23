@@ -215,6 +215,26 @@ def test_render_block_replace_is_idempotent_and_outside_untouched(tmp_path):
     assert ls._BLOCK_RE.sub("", after1).startswith(raw)
 
 
+def test_apply_block_outside_bytes_exact(tmp_path):
+    block1 = ls.render_block(1, "## 提示", "## 摘要", "abc123def456")
+    # 原文以换行结尾：追加后去掉块 == 原文（严格字节不变，不加空行/尾换行）
+    raw = "用户正文。\n"
+    after, mode = ls.apply_block(raw, block1)
+    assert mode == "append" and after.startswith(raw)
+    assert ls._BLOCK_RE.sub("", after) == raw
+    # 再次 apply 同一块：mode=replace 且结果不变（幂等）
+    after2, mode2 = ls.apply_block(after, block1)
+    assert mode2 == "replace" and after2 == after
+    # 换块只替换块内
+    block2 = ls.render_block(2, "## 提示", "## 摘要", "ffffffffffff")
+    after3, _ = ls.apply_block(after, block2)
+    assert ls._BLOCK_RE.sub("", after3) == raw
+    assert "规则hash=ffffffffffff" in after3 and "规则hash=abc123def456" not in after3
+    # 原文不以换行结尾：补一个分隔换行，仍只改块外 1 个换行
+    after4, mode4 = ls.apply_block("无尾换行", block1)
+    assert mode4 == "append" and after4.startswith("无尾换行\n<!-- zhishu-memory:begin")
+
+
 def test_down_targets_three_tools(monkeypatch, tmp_path):
     monkeypatch.setenv("WORKBUDDY_HOME", str(tmp_path / ".workbuddy"))
     targets = dict(ls._down_targets())

@@ -263,6 +263,8 @@ def write_convs(conn, convs: list[dict[str, Any]], band: int, user_id: str, *,
                     # 不误伤本采集器（kind=text）里用户/助手确实重复说过的相同短句。
                     if skip_same_hash and (kind or "") != "text":
                         legacy_hashes.add((h or "")[:32])
+            payloads: list[tuple] = []
+            batch_bytes = 0
             for row in rows:
                 omni = message_id(band, conv["source"], conv["id"],
                                   int(row["seq"]), row["role"])
@@ -273,22 +275,24 @@ def write_convs(conn, convs: list[dict[str, Any]], band: int, user_id: str, *,
                 if skip_same_hash and ch and ch in legacy_hashes:
                     skipped += 1
                     continue
-                payload = (
+                payloads.append((
                     omni, conv["id"], int(row["seq"]), row["role"],
                     row.get("kind") or "text", row.get("created_at"),
                     row.get("text") or "", ch,
                     json.dumps(row.get("meta") or {}, ensure_ascii=False, default=str),
-                )
-                if dry_run:
-                    msg_inserted += 1
-                    text_bytes += len((row.get("text") or "").encode("utf-8"))
-                    existing_ids.add(omni)
-                else:
-                    cur.execute(_INSERT_MSG_RET, payload)
-                    if cur.fetchone():
-                        msg_inserted += 1
-                        text_bytes += len((row.get("text") or "").encode("utf-8"))
-                        existing_ids.add(omni)
+                ))
+                batch_bytes += len((row.get("text") or "").encode("utf-8"))
+                existing_ids.add(omni)
+            if payloads:
+                msg_inserted += len(payloads)
+                text_bytes += batch_bytes
+                if not dry_run:
+                    # executemany 一次往返发整会话消息（逐条 execute 在远程 PG 上 17ms/条会拖到十几分钟）；
+                    # 每个会话提交一次，事务短、断了也不会把已写会话回滚。
+                    cur.executemany(INSERT_MESSAGE, payloads)
+                    conn.commit()
+            if not dry_run and conv_n % 100 == 0:
+                print(f"[write] convs={conv_n}/{len(convs)} msgs={msg_inserted}", flush=True)
     if not dry_run:
         conn.commit()
     return {"convs": conv_n, "new_convs": new_convs,
@@ -1032,6 +1036,19 @@ def fetch_rule_rows(conn) -> list[dict[str, Any]]:
         return rows
 
 
+def apply_block(raw: str, block: str) -> tuple[str, str]:
+    """把标记块套到原文上（纯函数）：有块→只替换块内；无块→追加到末尾。
+
+    严格块外字节不变：追加时原文件以换行结尾就直接续块，不加空行/尾换行；
+    只有原文件不以换行结尾才补一个分隔换行。返回 (after, mode)。
+    """
+    hit = _BLOCK_RE.search(raw)
+    if hit:
+        return raw[:hit.start()] + block + raw[hit.end():], "replace"
+    sep = "" if (not raw or raw.endswith("\n")) else "\n"
+    return raw + sep + block, "append"
+
+
 def down_rules(conn, logger: Logger, *, dry_run: bool, tools_sel: list[str]) -> list[dict[str, Any]]:
     prompt = _read_prompt()
     rows = fetch_rule_rows(conn)
@@ -1052,15 +1069,7 @@ def down_rules(conn, logger: Logger, *, dry_run: bool, tools_sel: list[str]) -> 
                 raw_bytes = path.read_bytes()
                 raw = raw_bytes.decode("utf-8", errors="replace")
                 raw_orig = raw
-            hit = _BLOCK_RE.search(raw)
-            if hit:
-                after = raw[:hit.start()] + block + raw[hit.end():]
-                mode = "replace"
-            else:
-                if raw and not raw.endswith("\n"):
-                    raw = raw + "\n"
-                after = raw + ("\n" if raw else "") + block + "\n"
-                mode = "append"
+            after, mode = apply_block(raw, block)
             changed = after != raw
             written = False
             backup = ""
@@ -1109,7 +1118,9 @@ def down_rules(conn, logger: Logger, *, dry_run: bool, tools_sel: list[str]) -> 
 # ── 入口 ─────────────────────────────────────────────────────────────────────
 def run(*, only: str, dry_run: bool, dsn: str, limit: int, user: str,
         tools_sel: list[str]) -> dict[str, Any]:
-    conn = psycopg.connect(load_dsn(dsn), connect_timeout=10)
+    conn = psycopg.connect(load_dsn(dsn), connect_timeout=10, keepalives=1,
+                           keepalives_idle=30, keepalives_interval=10,
+                           keepalives_count=5)
     run_id = uuid.uuid4().hex[:16]
     logger = Logger(conn, run_id, dry_run)
     started = time.time()
