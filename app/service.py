@@ -1027,13 +1027,30 @@ def doc_get(user_id: str, doc_id: str, max_chars: int = 20000) -> dict[str, Any]
 
 def rule_set(user_id: str, doc_id: str, priority: int | None = None,
              pinned: bool | None = None, project: str | None = None,
-             topics: str | None = None, note: str = "") -> dict[str, Any]:
-    """AI 把一条已存在的记忆提权为规则/调整权重（自审，写 rules.jsonl）。"""
+             topics: str | None = None, note: str = "",
+             scope: str | None = None,
+             applies_to: str | dict[str, Any] | None = None,
+             review_on: str | None = None,
+             supersedes: str | None = None) -> dict[str, Any]:
+    """AI 把一条已存在的记忆提权为规则/调整权重（自审，写 mem.rule）。
+
+    2026-12-23（卡 03 t-20261223-8e870a）：可选 scope/applies_to/review_on/supersedes；
+    缺省 None = 保留旧值（兼容旧调用）；review_on="" / applies_to="" 显式清空。
+    """
     doc_id = (doc_id or "").strip()
     if not doc_id:
         raise ValueError("doc_id 不能为空")
     if "/pending/" in doc_id:
         return {"ok": False, "error": "pending 文档先 review 通过，再 rule_set"}
+    # 先校验新字段（非法值直接 400 风格报错，不写库）
+    if scope is not None:
+        scope = _rules._norm_scope(scope)
+    if applies_to is not None:
+        applies_to = _rules._norm_applies_to(applies_to)
+    if review_on is not None:
+        review_on = _rules._norm_review_on(review_on)
+    if supersedes is not None:
+        supersedes = str(supersedes).strip()
     with _conn(MEM_DSN) as c:
         with c.cursor() as cur:
             cur.execute(
@@ -1058,17 +1075,32 @@ def rule_set(user_id: str, doc_id: str, priority: int | None = None,
         topics=(topics if topics is not None else rec.get("topics", [])),
         approved=True, source=rec.get("source", "rule_set"),
         anchor=rec.get("anchor", f"mem.doc:{doc_id}"), by="ai",
+        scope=scope, applies_to=applies_to,
+        review_on=review_on, supersedes=supersedes,
     )
     return {"ok": True, "rule": updated, "note": note or "规则已提权，gate 下一次请求即生效"}
 
 
+_RULE_NEW_FIELD_DEFAULTS = {
+    "scope": "global", "applies_to": {}, "review_on": "",
+    "version": 1, "supersedes": "",
+}
+
+
+def _with_rule_defaults(rec: dict[str, Any]) -> dict[str, Any]:
+    """兼容老 JSONL 记录：新字段缺省补齐，保证 rule_list 始终返回完整字段。"""
+    missing = {k: (dict(v) if isinstance(v, dict) else v)
+               for k, v in _RULE_NEW_FIELD_DEFAULTS.items() if k not in rec}
+    return {**rec, **missing} if missing else rec
+
+
 def rule_list(user_id: str, include_all: bool = False) -> dict[str, Any]:
-    rows = _rules.active(user_id)
+    rows = [_with_rule_defaults(r) for r in _rules.active(user_id)]
     if include_all:
         # B1（t-20261207-2d7a0f）：include_all 只放开 approved 过滤，不能把已软作废的规则
         # 又放回来——它此前直接读 _fold()，绕过了 active() 的 supersede 过滤，是漏点之一。
         voided = _rules.voided_ids()
-        rows = [r for r in _rules._fold().values()
+        rows = [_with_rule_defaults(r) for r in _rules._fold().values()
                 if r.get("uid") == user_id and r.get("path") not in voided
                 and not r.get("deleted")]
         rows.sort(key=lambda r: (bool(r.get("pinned")), int(r.get("priority") or 0)),

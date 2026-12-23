@@ -391,19 +391,34 @@ def review(doc_id: str, decision: str = "pass", reason: str = "") -> dict[str, A
 @mcp.tool
 def rule_set(doc_id: str, priority: int | None = None, pinned: bool | None = None,
              project: str | None = None, topics: str | None = None,
-             note: str = "") -> dict[str, Any]:
-    """AI 把已存在的记忆提权成规则：调 priority/pin/project/topics，写入规则层。"""
+             note: str = "", scope: str | None = None,
+             applies_to: str | dict[str, Any] | None = None,
+             review_on: str | None = None,
+             supersedes: str | None = None) -> dict[str, Any]:
+    """AI 把已存在的记忆提权成规则：调 priority/pin/project/topics，写入规则层。
+
+    2026-12-23 新增（卡 03）：scope（global|project|post|tool|agent）、
+    applies_to（JSON 字符串或 dict，例 {"tools":["opencode"],"posts":["post:ops"],
+    "projects":["zhishu"],"agents":["wintool"]}；空=全局）、
+    review_on（YYYY-MM-DD 或空串清空）、supersedes（被取代旧 path）。
+    未传的参数保留旧值；每次更新 version+1 并记 mem.rule_history。
+    """
     try:
         user = _need_user()
         return service.rule_set(user["id"], doc_id, priority=priority, pinned=pinned,
-                                project=project, topics=topics, note=note)
+                                project=project, topics=topics, note=note,
+                                scope=scope, applies_to=applies_to,
+                                review_on=review_on, supersedes=supersedes)
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
 
 @mcp.tool
 def rule_list(include_all: bool = False) -> dict[str, Any]:
-    """列出当前用户生效的规则/权重（include_all=true 连未批准的一起看）。"""
+    """列出当前用户生效的规则/权重（include_all=true 连未批准的一起看）。
+
+    每条含新字段：scope / applies_to / review_on / version / supersedes。
+    """
     try:
         user = _need_user()
         return service.rule_list(user["id"], include_all=include_all)

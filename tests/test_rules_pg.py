@@ -318,6 +318,18 @@ def test_pg_integration_roundtrip(monkeypatch):
         assert upd and upd["version"] == 3 and upd["priority"] == 77
         assert upd["applies_to"] == {"posts": ["post:ops"]}
 
+        # 卡 03：mem.rule_history 有 set/update/update 记录，diff 标出改了哪些字段
+        with psycopg.connect(MEM_DSN, connect_timeout=5) as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    "select action, diff from mem.rule_history "
+                    "where path=%s order by id", (path,))
+                hist = cur.fetchall()
+        actions = [h[0] for h in hist]
+        assert actions == ["set", "update", "update"], actions
+        changed_union = {k for h in hist[1:] for k in (h[1].get("changed") or [])}
+        assert "scope" in changed_union and "priority" in changed_union, changed_union
+
         paths = {r["path"] for r in rules.active("owner", limit=rules.MAX_RULES)}
         assert path in paths
 
