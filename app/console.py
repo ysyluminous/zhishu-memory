@@ -926,6 +926,87 @@ def rules_api(request: Request) -> JSONResponse:
                             status_code=500)
 
 
+def _iso_cn(value: Any) -> str:
+    """timestamptz → Asia/Shanghai ISO（面板统一口径；不返回裸 UTC）。"""
+    if value is None:
+        return ""
+    try:
+        from datetime import datetime, timezone
+        from zoneinfo import ZoneInfo
+        if isinstance(value, datetime):
+            if value.tzinfo is None:
+                value = value.replace(tzinfo=timezone.utc)
+            return value.astimezone(ZoneInfo(_TZ)).isoformat(timespec="seconds")
+    except Exception:
+        pass
+    return str(value)
+
+
+def sync_log(request: Request) -> JSONResponse:
+    """GET /console/api/sync_log?tool=&direction=&limit=：兼容 AI 上下行同步日志（只读 mem.sync_log）。
+
+    - 卡 L1（t-20261223-68f9c8）：Windows 本地 tools/local_sync.py 写 mem.sync_log，
+      控制台只读展示；鉴权走 /console/api/* 已有中间件。
+    - limit 默认 50、上限 200；返回 rows（按时间倒序）+ summary（每 tool×direction 最近一条）。
+    - 表不存在（旧镜像未执行 DDL）时返回 ok=false + 明确 error，不假装成功。
+    """
+    try:
+        import json as _json
+        q = request.query_params
+        tool = str(q.get("tool") or "").strip()
+        direction = str(q.get("direction") or "").strip().lower()
+        limit = _limit(request, default=50, cap=200)
+        where: list[str] = []
+        params: list[Any] = []
+        if tool:
+            where.append("tool = %s")
+            params.append(tool)
+        if direction in ("up", "down"):
+            where.append("direction = %s")
+            params.append(direction)
+        wsql = (" where " + " and ".join(where)) if where else ""
+        with _conn(MEM_DSN) as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    f"""select id, at, direction, tool, action, target, count, bytes,
+                               ok, hash, run_id, error, meta
+                          from mem.sync_log{wsql}
+                         order by at desc, id desc limit %s""",
+                    (*params, limit))
+                names = [d[0] for d in cur.description]
+                rows: list[dict[str, Any]] = []
+                for r in cur.fetchall():
+                    rec = dict(zip(names, r))
+                    rec["at"] = _iso_cn(rec.get("at"))
+                    meta = rec.get("meta")
+                    if isinstance(meta, str):
+                        try:
+                            meta = _json.loads(meta)
+                        except Exception:
+                            meta = {}
+                    rec["meta"] = meta if isinstance(meta, dict) else {}
+                    rows.append(rec)
+                cur.execute(
+                    """select distinct on (tool, direction)
+                              tool, direction, at, action, target, count, bytes, ok, hash, error
+                         from mem.sync_log
+                        order by tool, direction, at desc, id desc"""
+                )
+                summary = []
+                for (t, d, at, action, target, count, nbytes, ok, hash_, error) in cur.fetchall():
+                    summary.append({
+                        "tool": t, "direction": d, "at": _iso_cn(at),
+                        "action": action, "target": target, "count": int(count or 0),
+                        "bytes": int(nbytes or 0), "ok": bool(ok),
+                        "hash": hash_ or "", "error": error or "",
+                    })
+        return JSONResponse({"ok": True, "rows": rows, "summary": summary,
+                             "limit": limit, "tool": tool, "direction": direction})
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": f"{type(exc).__name__}: {exc}",
+                             "rows": [], "summary": []}, status_code=500)
+
+
 def register_console(mcp) -> None:
     """把控制台挂到服务本体的同源路径上（不走 DSH、不另起端口）。"""
     global _SERVER
@@ -938,6 +1019,7 @@ def register_console(mcp) -> None:
     mcp.custom_route("/console/api/ctx/detail", methods=["GET"])(ctx_detail)
     mcp.custom_route("/console/api/gate", methods=["GET"])(gate_log)
     mcp.custom_route("/console/api/rules", methods=["GET"])(rules_api)
+    mcp.custom_route("/console/api/sync_log", methods=["GET"])(sync_log)
     mcp.custom_route("/console/api/docs", methods=["GET"])(docs)
     mcp.custom_route("/console/api/doc", methods=["GET"])(doc_detail)
     mcp.custom_route("/console/api/doc/versions", methods=["GET"])(doc_versions)

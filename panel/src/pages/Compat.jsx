@@ -6,6 +6,7 @@ import {
 import { useLoad, api } from '../api';
 import CompatRules from './CompatRules';
 import CompatEffect from './CompatEffect';
+import CompatSyncLog from './CompatSyncLog';
 
 const { Text, Paragraph } = Typography;
 const { TextArea } = Input;
@@ -317,6 +318,7 @@ export default function Compat() {
         { key: 'tools', label: '工具写入', children: <CompatTools /> },
         { key: 'rules', label: '规则管理', children: <CompatRules /> },
         { key: 'effect', label: '生效复盘', children: <CompatEffect /> },
+        { key: 'sync', label: '上/下行日志', children: <CompatSyncLog /> },
       ]}
     />
   );
