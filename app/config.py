@@ -148,7 +148,23 @@ _KEY_FLAG = os.getenv("MEM_REQUIRE_KEY")
 if _KEY_FLAG is None:
     _panel_require = _setting("memRequireKey")
     _KEY_FLAG = "1" if _panel_require is True else "0"
+# REQUIRE_KEY 只是 **import 期快照**：给启动绑定红线（下面 HOST 检查）和
+# 「服务起来那一刻」的自报用。运行时不准用它判鉴权——否则改开关要重启进程，
+# 而面板设置（memRequireKey）本来是可热改的。运行时一律走 require_key_now()。
 REQUIRE_KEY = _KEY_FLAG == "1"
+
+
+def require_key_now() -> bool:
+    """运行时实时开关：进程环境 MEM_REQUIRE_KEY 优先，其次面板 memRequireKey，默认关。
+
+    2026-12-12 加：以前只有 import 期常量，导致「收紧 MEM_REQUIRE_KEY」必须重启服务；
+    面板上改了 memRequireKey 也不生效。改成每请求现读，口径与 _value 一致
+    （env > 面板 > 默认），读不到就是关。
+    """
+    raw = os.getenv("MEM_REQUIRE_KEY")
+    if raw is not None:
+        return raw.strip() == "1"
+    return _setting("memRequireKey") is True
 
 # 2026-11-26 定（当天真事故：.env 被写成 HOST=0.0.0.0 且 MEM_REQUIRE_KEY=0，
 # 同网段任何机器都能无鉴权读整个记忆库）。fail-closed：默认只绑本机；

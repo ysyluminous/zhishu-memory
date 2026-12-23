@@ -468,12 +468,16 @@ def _pg_remove(path: str) -> None:
 
 def _pg_active(uid: str = "", include_voided: bool = False,
                limit: int = MAX_RULES, agent_id: str = "",
-               tool: Any = "", post: Any = "", project: Any = "",
-               filter_context: bool = False) -> list[dict[str, Any]]:
+               chain: Any = None, *, tool: Any = "", post: Any = "",
+               project: Any = "", filter_context: bool = False) -> list[dict[str, Any]]:
     rows, voided = _pg_snapshot()
     if include_voided:
         voided = set()
     use_filter = bool(filter_context or tool or post or project or agent_id)
+    aid = (agent_id or "").strip()
+    chain_ids: list[str] = []
+    if aid:
+        chain_ids = [aid] + [str(c).strip() for c in (chain or []) if str(c).strip() and str(c).strip() != aid]
     out: list[dict[str, Any]] = []
     for rec in rows:
         if rec.get("deleted") or not rec.get("approved"):
@@ -482,7 +486,11 @@ def _pg_active(uid: str = "", include_voided: bool = False,
             continue
         if rec.get("path") in voided:
             continue
-        if agent_id and rec.get("agent_id") and rec.get("agent_id") != agent_id:
+        ra = str(rec.get("agent_id") or "")
+        if aid:
+            if ra and ra not in chain_ids:
+                continue
+        elif ra:
             continue
         if use_filter and not rule_matches(rec, tool=tool, post=post,
                                            project=project, agent=agent_id):
@@ -591,10 +599,14 @@ def _jsonl_voided_ids() -> set[str]:
 
 def _jsonl_active(uid: str = "", include_voided: bool = False,
                   limit: int = MAX_RULES, agent_id: str = "",
-                  tool: Any = "", post: Any = "", project: Any = "",
-                  filter_context: bool = False) -> list[dict[str, Any]]:
+                  chain: Any = None, *, tool: Any = "", post: Any = "",
+                  project: Any = "", filter_context: bool = False) -> list[dict[str, Any]]:
     voided = set() if include_voided else _jsonl_voided_ids()
     use_filter = bool(filter_context or tool or post or project or agent_id)
+    aid = (agent_id or "").strip()
+    chain_ids: list[str] = []
+    if aid:
+        chain_ids = [aid] + [str(c).strip() for c in (chain or []) if str(c).strip() and str(c).strip() != aid]
     rows = []
     for rec in _jsonl_fold().values():
         if not rec.get("approved"):
@@ -603,7 +615,11 @@ def _jsonl_active(uid: str = "", include_voided: bool = False,
             continue
         if rec.get("path") in voided:
             continue
-        if agent_id and rec.get("agent_id") and rec.get("agent_id") != agent_id:
+        ra = str(rec.get("agent_id") or "")
+        if aid:
+            if ra and ra not in chain_ids:
+                continue
+        elif ra:
             continue
         if use_filter and not rule_matches(rec, tool=tool, post=post,
                                            project=project, agent=agent_id):
@@ -723,10 +739,10 @@ def active(uid: str = "", include_voided: bool = False,
     """
     if _backend() == "jsonl":
         return _jsonl_active(uid, include_voided, limit, agent_id,
-                             tool=tool, post=post, project=project,
+                             chain, tool=tool, post=post, project=project,
                              filter_context=filter_context)
     return _pg_active(uid, include_voided, limit, agent_id,
-                      tool=tool, post=post, project=project,
+                      chain, tool=tool, post=post, project=project,
                       filter_context=filter_context)
 
 

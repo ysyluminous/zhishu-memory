@@ -114,8 +114,15 @@ def _load_index(user_id: str):
     return _idx_cache[user_id][1]
 
 
-def recall(query: str, user_id: str, topk: int = DEFAULT_TOPK) -> list[dict]:
-    """向量召回 top-k。嵌入服务不可用/索引缺失 → []（降级，不报错）。"""
+def recall(query: str, user_id: str, topk: int = DEFAULT_TOPK,
+           scope_keys: list[str] | None = None) -> list[dict]:
+    """向量召回 top-k。嵌入服务不可用/索引缺失 → []（降级，不报错）。
+
+    scope_keys（A1 / t-20261217-50e7d7）：agent 记忆分层过滤。
+    形如 ["agents/<id>/", "shared/", "__public__"]，由
+    app.agent_entity.scope_prefixes 生成；None/[] = 不过滤（旧行为）。
+    过滤发生在**取 topk 之前**（先筛子集再排序），避免私有记忆被公共记忆挤出。
+    """
     q = (query or "").strip()
     if not q:
         return []
@@ -123,12 +130,21 @@ def recall(query: str, user_id: str, topk: int = DEFAULT_TOPK) -> list[dict]:
         idx = _load_index(user_id)
         if not idx or not idx["paths"]:
             return []
+        paths = idx["paths"]
+        mat = idx["mat"]
+        if scope_keys:
+            from .agent_entity import path_in_scope  # 延迟导入，避免循环依赖
+            mask = np.array([path_in_scope(p, scope_keys) for p in paths], dtype=bool)
+            if not mask.any():
+                return []
+            paths = [p for p, m in zip(paths, mask) if m]
+            mat = mat[mask]
         qv = embed([q])[0]
-        sims = idx["mat"] @ qv  # 归一化向量点积=余弦
+        sims = mat @ qv  # 归一化向量点积=余弦
         order = np.argsort(-sims, kind="stable")
         out = []
         for i in order[: max(1, int(topk))]:
-            out.append({"path": idx["paths"][int(i)], "sim": round(float(sims[int(i)]), 6)})
+            out.append({"path": paths[int(i)], "sim": round(float(sims[int(i)]), 6)})
         return out
     except _Unavailable:
         return []

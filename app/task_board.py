@@ -41,8 +41,9 @@ from starlette.requests import Request
 from .json_out import SafeJSONResponse as JSONResponse
 
 from .config import DB_LABEL, DEFAULT_USER, MEM_DSN, REVIEW_TOKEN, SERVICE_ENV
-# 登录会话与令牌两条鉴权路都在 console_auth 里，不在这里重造（2026-11-29）。
+# 登录会话、令牌、winTool owner api key 三条鉴权路都在 console_auth 里，不在这里重造。
 from .console_auth import session_from_request, token_ok as console_token_ok
+from .console_auth import api_key_owner as console_api_key_ok
 from .service import _conn
 
 COLS = ("running", "waiting", "attention", "review", "done", "plan")
@@ -157,15 +158,19 @@ _SELECT_COLS = """
 
 # ── 校验与纯逻辑（handler 与 tests 共用，不碰库）────────────────────────
 def write_auth(request: Request) -> tuple[bool, str]:
-    """写端点鉴权（2026-11-29 改）：登录会话 cookie 优先，其次令牌（MCP 工具 / 脚本没有 cookie）。
+    """写端点鉴权：登录会话 cookie 优先，其次令牌（MCP 工具 / 脚本没有 cookie），
+    再次 winTool 桌面端的 owner api key（mempanel 移植，t-20261219）。
 
-    两条都没有 → (False, "none")，调用方一律 401。cookie 验签复用 app/console_auth.py：
+    三条都没有 → (False, "none")，调用方一律 401。cookie 验签复用 app/console_auth.py：
     密钥没配、会话过期都返回 None，缺省天然 fail-closed。
     """
     if session_from_request(request):
         return True, "session"
     if console_token_ok(request):
         return True, "token"
+    # 桌面端没有浏览器 cookie，但持有 DEFAULT_USER 名下的有效 key（console_auth.api_key_owner）。
+    if (request.headers.get("x-api-key") or "").strip() and console_api_key_ok(request):
+        return True, "apikey"
     return False, "none"
 
 

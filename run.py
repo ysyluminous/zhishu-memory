@@ -73,7 +73,9 @@ if __name__ == "__main__":
         from app import service as _svc
 
         _n = _svc.init_conn_pool()
-        print(f"[dsh-zhishu-memory] conn_pool={_n} (max_size=8, timeout=3s)",
+        print(f"[dsh-zhishu-memory] conn_pool={_n} "
+              f"(max_size={_svc._POOL_MAX_SIZE}, timeout={_svc._POOL_TIMEOUT_S}s, "
+              f"check={_svc._POOL_CHECK}, retry={_svc._POOL_GET_RETRIES})",
               flush=True)
     except Exception as _pool_exc:  # noqa: BLE001 —— 池化没起来不许拖垮启动
         print(f"[dsh-zhishu-memory] WARN conn_pool 未初始化 "
@@ -135,6 +137,19 @@ if __name__ == "__main__":
         logging.getLogger("dsh-zhishu-memory.pipeline").warning(
             "pipeline loop 未启动 error=%s detail=%s",
             type(_pipe_exc).__name__, _pipe_exc)
+    # 常驻调度内核（R1 / t-20261217-968570）：把「循环」从外部定时脚本收编进服务进程，
+    # tick+事件双驱动、单槽串行。线程默认起来但**不跑**：配置 loop.config.enabled=false，
+    # 需由面板或 /console/api/loop/config 显式开启（避免一上线就接管本机动作）。
+    # LOOP_LOOP=0 可彻底不启动该线程。
+    if os.environ.get("LOOP_LOOP", "1").strip() == "1":
+        try:
+            from app import loop_daemon as _loop
+
+            _loop.start_loop_loop()
+        except Exception as _loop_exc:  # noqa: BLE001 —— 内核没起来不许拖垮服务启动
+            logging.getLogger("dsh-zhishu-memory.loop").warning(
+                "loop kernel 未启动 error=%s detail=%s",
+                type(_loop_exc).__name__, _loop_exc)
     # 团队群聊异步执行器（2026-12-20）：Manager 建卡派单后，dispatched 子卡在
     # 服务端后台自动跑（带岗位记忆），交付物与解锁/派发回流群聊消息流；
     # 多副本下靠 collab.claim 条件更新防重。TEAM_WORKER_LOOP=0 可关，默认开。

@@ -20,7 +20,7 @@ from starlette.responses import JSONResponse
 from . import service
 from .config import (  # noqa: E402
     BIND_IN_CONTAINER, CONTAINER_NAME, DEFAULT_USER, DB_LABEL, HOST, IMAGE_TAG,
-    REQUIRE_KEY, REVIEW_TOKEN, SERVICE_ENV,
+    REVIEW_TOKEN, SERVICE_ENV, require_key_now,
 )
 from . import growth_log as growth
 from . import keys as keys_svc
@@ -447,7 +447,7 @@ async def health(_: Request) -> JSONResponse:
     return JSONResponse({
         "ok": True,
         "service": "dsh-zhishu-memory",
-        "require_key": REQUIRE_KEY,
+        "require_key": require_key_now(),
         "bind": _bind,
         "host": HOST,
         "in_container": bool(BIND_IN_CONTAINER),
@@ -538,7 +538,6 @@ from .agent_jobs_api import register_agent_jobs  # noqa: E402
 
 register_collab(mcp)
 
-
 # 团队群聊引擎（/console/api/team*，2026-12-20）：Manager 语义理解 → 建卡拆 DAG →
 # 带岗位记忆派单交付。与 collab 同一套 custom_route/鉴权口径。
 from .team_engine import register_team  # noqa: E402
@@ -566,6 +565,27 @@ register_agent_jobs(mcp)
 from .pipeline_api import register_pipeline  # noqa: E402
 
 register_pipeline(mcp)
+
+
+# 常驻调度内核（/console/api/loop*，t-20261217-968570 R1）：开关/暂停/状态/手动一跳，
+# 事件唤醒走 wake()（R2 trigger 总线预留）。默认关闭，需显式 PUT config 才跑。
+from .loop_daemon import register_loop  # noqa: E402
+
+register_loop(mcp)
+
+
+# 智能体实体（/console/api/agent*，t-20261217-50e7d7 A1）：实体 CRUD + 记忆分层视图。
+from .agent_entity import register_agent_api  # noqa: E402
+
+register_agent_api(mcp)
+
+
+# 长任务模型（/console/api/run/*，t-20261218-821d56 W1）：会话内连续 run + step 断点续跑 +
+# 暂停/恢复/取消 + 问卡阻塞续跑；tick 为可插拔执行器（内置 local_dryrun）。不存正文，
+# 不改 agent_job 状态机；通道无关，R3 后 W2 可换真实执行器。
+from .agent_run import register_run_api  # noqa: E402
+
+register_run_api(mcp)
 
 
 # 预删除台账（/console/api/sysdelete*）：候选列表 + 对象全量快照 + 确认删除/保留。
@@ -624,6 +644,44 @@ from .writeback_routes import register_writeback  # noqa: E402
 
 register_writeback(mcp)
 
+# 结构化数据操作层（B1 / t-20261217-8b7d5f）：db_query/db_apply/db_rollback。
+# 让 agent 查库不用写 python；写操作走 dry-run→preview→apply + 备份 + 审计。
+from .db_tools import register_db_tools  # noqa: E402
+
+register_db_tools(mcp, _need_user)
+
+# 异步回写整理（B2 / t-20261217-fcbeba）：缺口扫描→规则分类→登记建议→日报，v1 只提议不挂载。
+from .writeback_sweep import register_writeback_sweep  # noqa: E402
+
+register_writeback_sweep(mcp)
+
+# 标准开工流播种（B3 / t-20261217-7d8109）：flow:precheck-v1 + prompt_template 动作序列。
+# 幂等，服务启动时执行；失败只记日志，不影响启动。
+try:
+    from .flow_presets import seed_precheck_flow  # noqa: E402
+    seed_precheck_flow()
+except Exception:  # noqa: BLE001
+    _log.exception("seed precheck flow failed")
+
+# 外部采集器推送面（/api/wintool/v1/*）：2026-12-11 用户定「本机工具不直连记忆库，
+# 由记忆服务开窄接口，采集方只配 url+key 推增量会话」。实现见 app/ingest_api.py。
+from .ingest_api import register_ingest  # noqa: E402
+
+register_ingest(mcp)
+
+
+# winTool 长任务运行面（/api/wintool/v1/run/*，t-20261218-88d4ef W2）：与 ingest 同口径的
+# key 鉴权窄接口，转发到 agent_run（W1），让本机内核不依赖面板登录门即可领取/回写 run。
+from .wintool_run_api import register_wintool_run  # noqa: E402
+
+register_wintool_run(mcp)
+
+# winTool 长任务交互面（/api/wintool/v1/*，t-20261218-fc1d47 W3）：同一 key 通道扩展
+# 智能体/会话/请示/接管，转发 agent_entity / agent_run / asks，不重造状态机。
+from .wintool_console_api import register_wintool_console  # noqa: E402
+
+register_wintool_console(mcp)
+
 # 协作任务 MCP 工具（t-20261201-3722ba，2026-12-01 用户定）：
 # 让任意接了本 MCP 的 AI 一步看到待办任务、认领、续心跳、收口，不用手写 curl。
 # 复用 collab.py 现有 task_list/claim/heartbeat/finish，不新造状态机、不复制状态逻辑。
@@ -638,7 +696,7 @@ from .collab import (claim, depends_on, finish, heartbeat, progress,
                      task_create, task_get as _task_get_svc, task_context as _task_context_svc,
                      task_list, task_update as _task_update_svc,
                      tasks_detail as _tasks_detail_svc,
-                     validate_card_brief,
+                     validate_card_brief, validate_v2,
                      _coerce_struct as _coerce_struct_svc)  # noqa: E402
 _doc_list_fn = service.doc_list
 _search_svc = service.search
@@ -831,7 +889,7 @@ def collab_task_register(title: str, capability: str = "", requirement: str = ""
                          brief_json: str = "", deadline: str = "",
                          want_ai: str = "", want_post: str = "",
                          importance: int = 0, urgency: int = 0,
-                         parent_card: str = "") -> dict[str, Any]:
+                         parent_card: str = "", template: str = "v1") -> dict[str, Any]:
     """登记一条协作任务（写操作，复用 collab.task_create，不新造状态机）。
 
     用途：把「0 上下文可执行」的任务交给通道 AI：title=任务名；capability=能力标签
@@ -856,11 +914,23 @@ def collab_task_register(title: str, capability: str = "", requirement: str = ""
             brief = json.loads(brief_json)
             if not isinstance(brief, dict):
                 raise ValueError("brief_json 必须是 JSON 对象")
-            # 模板 v1 必填（t-20261202-34da4e）：缺哪项就拒并指出，不静默放行。
-            miss = validate_card_brief(brief)
-            if miss:
-                return {"ok": False, "error": "任务卡模板 v1 缺项：" + ",".join(miss),
-                        "missing": miss}
+            # 模板校验（t-20261202-34da4e / B3 v2）：缺哪项就拒并指出，不静默放行。
+            if (template or "v1").lower() == "v2":
+                iss = validate_v2(brief)
+                if iss["missing"]:
+                    return {"ok": False, "error": "任务卡模板 v2 缺项：" + ",".join(iss["missing"]),
+                            "missing": iss["missing"]}
+                if iss["invalid_targets"]:
+                    return {"ok": False,
+                            "error": "entity_target 未登记：" + ",".join(iss["invalid_targets"]),
+                            "invalid_targets": iss["invalid_targets"]}
+                if iss["lifecycle_bad"]:
+                    return {"ok": False, "error": "lifecycle 只能是 transient|persistent"}
+            else:
+                miss = validate_card_brief(brief)
+                if miss:
+                    return {"ok": False, "error": "任务卡模板 v1 缺项：" + ",".join(miss),
+                            "missing": miss}
         if (importance and not urgency) or (urgency and not importance):
             return {"ok": False,
                     "error": "importance/urgency 必须成对传入（1-5）；缺省请两个都不传（走启发式）"}
@@ -872,7 +942,8 @@ def collab_task_register(title: str, capability: str = "", requirement: str = ""
                            brief=brief, deadline=deadline or None, want_ai=want_ai,
                            want_post=want_post,
                            importance=importance, urgency=urgency,
-                           parent_card=parent_card or None, user_id=user["id"])
+                           parent_card=parent_card or None, template=template,
+                           user_id=user["id"])
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
@@ -2631,3 +2702,13 @@ th{{color:var(--ink2);font-weight:500}}.muted{{color:var(--ink2)}}ul{{margin:6px
 </body></html>"""
     from starlette.responses import HTMLResponse
     return HTMLResponse(html)
+
+
+# ── 工具分层 profile 开关（t-20261211-c005）────────────────────────────────
+# MEM_MCP_PROFILE=core（默认）只暴露核心工具（tools/list ≤20）；full=全量 107。
+# 实现走 fastmcp Visibility transform：不改注册、不改签名，core 下被隐藏的
+# 工具在 tools/list 与 call_tool 两侧都不可见；full 与改造前完全一致。
+# 必须放在所有 register_* 与 @mcp.tool 之后（上面已全部注册完）。
+from .mcp_profile import apply_profile  # noqa: E402
+
+MCP_PROFILE = apply_profile(mcp)

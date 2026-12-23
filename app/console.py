@@ -25,7 +25,7 @@ from starlette.responses import HTMLResponse
 # 统一序列化出口：Decimal / datetime 等数据库原样值不再让响应 500（app/json_out.py）。
 from .json_out import SafeJSONResponse as JSONResponse
 
-from .config import DB_LABEL, DEFAULT_USER, MEM_DSN, REQUIRE_KEY, SERVICE_ENV
+from .config import DB_LABEL, DEFAULT_USER, MEM_DSN, require_key_now, SERVICE_ENV
 from .mcp_audit import audit_info, load_events
 from .service import _conn
 from . import compat
@@ -665,7 +665,7 @@ async def mcp_service(request: Request) -> JSONResponse:
             "endpoint": str(request.base_url).rstrip("/") + "/mcp",
             "transport": "streamable HTTP",
             "auth": "x-api-key",
-            "require_key": REQUIRE_KEY,
+            "require_key": require_key_now(),
             "tools": tools,
             "env": SERVICE_ENV,
             "db": DB_LABEL,

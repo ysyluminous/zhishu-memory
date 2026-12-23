@@ -30,7 +30,7 @@ ROOT = APP_DIR.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app import asks, service, todo_store  # noqa: E402
+from app import approval, asks, service, todo_store  # noqa: E402
 from app.work_window import window_of  # noqa: E402
 
 TZ = timezone(timedelta(hours=8))
@@ -283,6 +283,12 @@ def morning_summary() -> None:
     done_today = [t for t in res.get("todos") or []
                   if str(t.get("updated_at") or t.get("created_at") or "").startswith(today)]
     pend = asks.pending_asks(ASK_USER, limit=30)
+    try:
+        dsum = approval.deferred_summary(ASK_USER, limit=20)
+    except Exception:  # noqa: BLE001
+        dsum = []
+    # 早间把昨晚顺延的问卡回置 pending，让它们重新进入触达面（只动状态位，幂等 + 留痕）。
+    restored = approval.restore_deferred(ASK_USER) if dsum else {"restored": []}
     NIGHTLY.mkdir(parents=True, exist_ok=True)
     (NIGHTLY / f"morning-{today}.md").write_text(
         "\n".join([
@@ -291,6 +297,8 @@ def morning_summary() -> None:
             f"- 夜间记录条数：{len(mine)}",
             f"- AI 完成待办：{len(done_today)}",
             f"- 待拍板问卡：{len(pend)} 张（时段内推送）",
+            f"- 昨晚顺延：{len(dsum)} 张（早间回置 {len(restored.get('restored') or [])} 张待拍板）",
+            "",
             f"- 已拆思路：{len(st.get('broken_ideas') or [])} 条，复盘 {st.get('reviews', 0)} 轮",
             "",
             "## 夜间流水",
@@ -436,6 +444,15 @@ def tick() -> None:
     log_line("[体检] 通过")
 
     ack_backlog()
+
+    # ①b R4 超时顺延（t-20261217-6e77aa）：非工作时段把 pending 问卡置 deferred，
+    #     早间由 morning_summary 汇总并回置 pending；工作时段本调用是空操作。
+    try:
+        ds = approval.defer_scan(USER)
+        if ds.get("count"):
+            log_line(f"[顺延] 非工作时段，{len(ds['deferred'])} 张问卡已顺延")
+    except Exception as exc:  # noqa: BLE001
+        log_line(f"[顺延] 失败：{type(exc).__name__}: {str(exc)[:150]}")
 
     # ② 接盘拍板
     row = pick_answered()

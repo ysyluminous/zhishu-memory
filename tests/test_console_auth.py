@@ -241,6 +241,34 @@ def check_fail_closed() -> None:
         console_auth.PANEL_HASH, console_auth.PANEL_SECRET = saved_hash, saved_secret
 
 
+def check_api_key_owner() -> None:
+    """winTool 桌面端路线：只放行 owner 名下有效 key，其它一律 401（不连库，monkeypatch resolve_user）。"""
+    from app import service as svc
+
+    saved = svc.resolve_user
+
+    def fake_resolve(key: str | None, client: str = ""):  # noqa: ANN001, ARG001
+        if key == "owner-key":
+            return {"id": svc.DEFAULT_USER if hasattr(svc, "DEFAULT_USER") else "local", "name": "owner"}
+        if key == "other-key":
+            return {"id": "someone-else", "name": "other"}
+        return None
+
+    svc.resolve_user = fake_resolve
+    console_auth.PANEL_HASH = console_auth.make_hash(FAKE_PW)
+    console_auth.PANEL_SECRET = "test-session-secret"
+    try:
+        c = _build_client()
+        ok("owner key 放行管理面",
+           c.get("/console/api/ping", headers={"x-api-key": "owner-key"}).status_code == 200)
+        ok("非 owner key 仍 401",
+           c.get("/console/api/ping", headers={"x-api-key": "other-key"}).status_code == 401)
+        ok("无效 key 仍 401",
+           c.get("/console/api/ping", headers={"x-api-key": "bad-key"}).status_code == 401)
+    finally:
+        svc.resolve_user = saved
+
+
 def check_startup_note() -> None:
     console_auth.PANEL_HASH = console_auth.make_hash(FAKE_PW)
     console_auth.PANEL_SECRET = "test-session-secret"
@@ -270,6 +298,7 @@ def main() -> int:
     check_cookie_headers()
     check_audit_no_password()
     check_endpoint_gate()
+    check_api_key_owner()
     check_fail_closed()
     check_startup_note()
     if FAILS:

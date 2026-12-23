@@ -30,6 +30,7 @@ from typing import Any
 import psycopg
 
 from .config import DATA_DIR, DEFAULT_USER, MEM_DSN
+from . import approval as ap
 from . import llm_config, observation, pipeline_config
 
 TOOL_VERSION = "a2-v1"
@@ -482,6 +483,16 @@ def execute_plan(job: dict, content: str, plan: dict) -> dict:
         params = step.get("params") or {}
         if tool not in TOOL_WHITELIST:
             evidence.append({"tool": tool, "rejected": "not_in_whitelist", "ts": _now()})
+            continue
+        # R4 决策门（t-20261217-6e77aa）：执行前统一判定；deny/require_approval 一律不执行并落审计。
+        action = json.dumps(params, ensure_ascii=False)[:300]
+        res = ap.enforce(job["user_id"], "pipeline", tool=tool, params=params, action=action)
+        if not res["ok"]:
+            v = res["verdict"]
+            why = str(res["reason"])
+            evidence.append({"tool": tool, "rejected": f"{v}:{why}",
+                             "policy_version": res["policy_version"], "ts": _now()})
+            review_reasons.append(f"[approval:{v}] {tool} {why}")
             continue
         try:
             out = handlers[tool](job, content, params)

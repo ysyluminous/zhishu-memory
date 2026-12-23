@@ -547,6 +547,7 @@ requirement: str = "", parent_card: str = "", brief: Any = None,
 deadline: Any = None, want_ai: str = "", want_model: str = "",
 want_post: str = "",
 importance: int = 0, urgency: int = 0,
+template: str = "v1",
 user_id: str | None = None) -> dict[str, Any]:
     """brief=交底包 {background,constraints[],do[],dont[],acceptance[],acceptance_check,handoff_hint,review_by}；
     deadline=ISO 时间串。让承接 AI 0 上下文也能开工、知道怎么验收、超时找谁。
@@ -566,6 +567,19 @@ user_id: str | None = None) -> dict[str, Any]:
         miss = validate_card_brief(brief)
         if miss:
             raise ValueError("任务卡模板 v1 缺项：" + ",".join(miss))
+    # 模板 v2（B3）：显式声明才启用，强制 entity_target/precheck_flow/lifecycle；
+    # 历史调用与旧卡不受影响（默认 v1，行为不变）。
+    bdict = dict(brief) if isinstance(brief, dict) else {}
+    if str(template or "v1").lower() == "v2":
+        bdict["template_version"] = "v2"
+        iss = validate_v2(bdict)
+        if iss["missing"]:
+            raise ValueError("任务卡模板 v2 缺项：" + ",".join(iss["missing"]))
+        if iss["invalid_targets"]:
+            raise ValueError("entity_target 未登记：" + ",".join(iss["invalid_targets"])
+                             + "（请先在 entity_registry 登记或走 B2 建议）")
+        if iss["lifecycle_bad"]:
+            raise ValueError("lifecycle 只能是 transient|persistent")
     wp = str(want_post or "").strip()
     if wp:
         prow = _one("select * from mem.post where user_id=%s and id=%s", (uid, wp))
@@ -586,7 +600,7 @@ user_id: str | None = None) -> dict[str, Any]:
               want_ai, want_model, want_post, importance, urgency, roi_score, quadrant)
            values (%s,%s,%s,%s,%s,%s,%s,'pending',%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (tid, uid, t[:200], kind or "task", capability or "", requirement or "", parent_card or "",
-         json.dumps(brief if isinstance(brief, dict) else {}, ensure_ascii=False), _parse_dt(deadline),
+         json.dumps(bdict, ensure_ascii=False), _parse_dt(deadline),
          str(want_ai or "")[:60], str(want_model or "")[:200], wp[:60], imp, urg, roi, quad))
     _event("note", to_ai="", task_id=tid, payload={"title": t, "kind": kind or "task",
                                                    "roi": roi, "quadrant": quad}, user_id=uid)
@@ -604,6 +618,55 @@ user_id: str | None = None) -> dict[str, Any]:
 
 CARD_BRIEF_REQUIRED = ("task_id", "type", "priority", "references",
                        "handoff_brief", "acceptance")
+
+# 模板 v1 必填 11 键（与 tools/task_card_validate.py 对齐，避免两套口径）
+CARD_TEMPLATE_V1_REQUIRED = (
+    "role_prerequisite", "background", "goal", "steps", "clues", "constraints",
+    "acceptance", "deliverables", "writeback", "reply_format", "handoff_script")
+# 模板 v2（B3 / t-20261217-7d8109）：在 v1 的 11 键之上新增三项必填
+CARD_TEMPLATE_V2_EXTRA = ("entity_target", "precheck_flow", "lifecycle")
+LIFECYCLES = ("transient", "persistent")
+
+
+def entity_targets_valid(keys: Any) -> tuple[list[str], list[str]]:
+    """entity_target 逐项比对 mem.entity_registry（active）。返回 (合法, 未登记)。"""
+    items = keys if isinstance(keys, list) else [keys]
+    clean = [str(k).strip() for k in items if str(k or "").strip()]
+    if not clean:
+        return [], []
+    rows = _rows("select entity_key from mem.entity_registry "
+                 "where status='active' or status is null")
+    known = {str(r["entity_key"]).strip() for r in rows}
+    ok = [k for k in clean if k in known]
+    bad = [k for k in clean if k not in known]
+    return ok, bad
+
+
+def validate_v2(brief: dict[str, Any]) -> dict[str, Any]:
+    """任务卡模板 v2 校验（B3）：v1 11 键 + entity_target/precheck_flow/lifecycle。
+
+    返回 {missing, invalid_targets, lifecycle_bad, precheck_bad}；全空=通过。
+    entity_target 必须全部已在 entity_registry 登记（未登记者可先去 B2 建议）。
+    """
+    out = {"missing": [], "invalid_targets": [], "lifecycle_bad": False,
+           "precheck_bad": False}
+    # v2 首先必须满足 v1 的 11 键
+    for k in CARD_TEMPLATE_V1_REQUIRED:
+        if k not in brief or brief[k] in (None, "", [], {}):
+            out["missing"].append(k)
+    for k in CARD_TEMPLATE_V2_EXTRA:
+        if k not in brief or brief[k] in (None, "", [], {}):
+            out["missing"].append(k)
+    if "entity_target" in brief and brief["entity_target"] not in (None, [], ""):
+        _, bad = entity_targets_valid(brief["entity_target"])
+        out["invalid_targets"] = bad
+    lc = str(brief.get("lifecycle") or "").strip().lower()
+    if lc and lc not in LIFECYCLES:
+        out["lifecycle_bad"] = True
+    pf = str(brief.get("precheck_flow") or "").strip()
+    if pf and len(pf) < 4:
+        out["precheck_bad"] = True
+    return out
 
 
 def validate_card_brief(brief: dict[str, Any]) -> list[str]:
@@ -729,6 +792,19 @@ def dispatch(task_id: str, capability: str | None = None, ai_id: str | None = No
         _run_log(task_id, "dispatch_forced", ai_id=str(t.get("ai_id") or ""),
                  state_before=str(t.get("state") or ""),
                  note="force 旁路派单：前置未完成 " + ",".join(pending), user_id=uid)
+    # B3 新卡告警（不阻塞）：模板 v2 上线后新建的卡若缺 entity_target/precheck_flow，
+    # 派单留一行 progress 提示补全；历史卡不追责、不影响派单。
+    try:
+        _b = t.get("brief") or {}
+        if (str(_b.get("template_version") or "")).lower() != "v2" \
+                and "entity_target" not in _b \
+                and str(t.get("created_at") or "") >= "2026-12-17":
+            _run_log(task_id, "progress", ai_id=str(t.get("ai_id") or ""),
+                     state_before=str(t.get("state") or ""), state_after=str(t.get("state") or ""),
+                     note="B3 提醒：新卡建议升级模板 v2——补 entity_target（结论落位实体）"
+                          "与 precheck_flow（开工前检查流）；本次不阻塞。", user_id=uid)
+    except Exception:  # noqa: BLE001 —— 告警失败绝不能影响派单
+        log.exception("b3 warn failed task=%s", task_id)
     cap = t["capability"] if capability is None else capability
     # 双轨解析（t-20261202-54432b）：显式 ai_id > want_post→post.bound_tool > want_ai > 自动选。
     chosen = ""
@@ -774,7 +850,16 @@ def dispatch(task_id: str, capability: str | None = None, ai_id: str | None = No
                    f"capability={cap or '-'} forced={bool(chosen)}")[:500],
              user_id=uid)
     log.info("dispatch %s -> %s (attempt=%d)", task_id, ai["id"], nxt)
-    return {"ok": True, "id": task_id, "ai_id": ai["id"], "name": ai["name"], "attempt": nxt}
+    # B3：回执附固化开工序列（先查库→再查谷歌→再执行），可直接粘进转发话术。
+    precheck = ""
+    try:
+        from .flow_presets import block_text, PRECHECK_FLOW_ID
+        b = t.get("brief") or {}
+        precheck = str(b.get("precheck_flow") or PRECHECK_FLOW_ID)
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True, "id": task_id, "ai_id": ai["id"], "name": ai["name"],
+            "attempt": nxt, "precheck_flow": precheck, "precheck_block": block_text()}
 
 
 def _raw_task_id(task_id: str) -> str:
@@ -2619,6 +2704,24 @@ def register_collab(mcp) -> None:  # noqa: ANN001
             lim = 80
         return JSONResponse(events_list(limit=lim, task_id=tid, user_id=_uid(request)))
 
+    async def collab_event_note(request: Request) -> JSONResponse:
+        """管理面动作留痕（mempanel「事项/文档」页的置顶等按钮；winTool 移植页同路径）。
+
+        只写一条 note 事件，不改动任何业务状态——与源页语义一致（源页本就只发 note，
+        并未真的移动卡片）。缺该路由时源页按钮会 404，这里补齐，使两端共用同一契约。
+        """
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            return JSONResponse({"ok": False, "error": "body 必须是 JSON"}, status_code=400)
+        note = str((body or {}).get("note") or "").strip()
+        if not note:
+            return JSONResponse({"ok": False, "error": "note 必填"}, status_code=400)
+        _event("note", from_ai="page", task_id=str((body or {}).get("task_id") or "").strip(),
+               payload={"note": note[:300], "action": str((body or {}).get("action") or "")[:60]},
+               user_id=_uid(request))
+        return JSONResponse({"ok": True})
+
     def collab_tasks_detail(request: Request) -> JSONResponse:
         try:
             lim = int(request.query_params.get("limit", "100"))
@@ -2819,4 +2922,6 @@ def register_collab(mcp) -> None:  # noqa: ANN001
     mcp.custom_route("/console/api/collab/task/handoff", methods=["POST"])(collab_handoff)
     mcp.custom_route("/console/api/collab/sweep", methods=["POST"])(collab_sweep)
     mcp.custom_route("/console/api/collab/events", methods=["GET"])(collab_events)
+    # 动作留痕写口（mempanel ItemsDocs / winTool 移植页共用；见 collab_event_note）
+    mcp.custom_route("/console/api/collab/event/note", methods=["POST"])(collab_event_note)
     mcp.custom_route("/console/api/collab/probe/report", methods=["POST"])(collab_probe_report)

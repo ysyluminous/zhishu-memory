@@ -31,7 +31,7 @@ from . import issues as _issues
 from . import visibility as _visibility
 # 版本管理 B 档（2026-11-29 用户定）：命中项标「是否当前版 / 后面还有更新的」
 from . import doc_version as _doc_version
-from .config import DATA_DIR, DEFAULT_USER, MEM_DSN, REQUIRE_KEY, require_key_now, ZHISHU_DSN
+from .config import DATA_DIR, DEFAULT_USER, MEM_DSN, require_key_now, ZHISHU_DSN
 from . import jsonl as _jsonl
 from . import query_clean as _query_clean
 
@@ -341,7 +341,8 @@ def resolve_user(api_key: str | None, client: str = "") -> dict[str, str] | None
             c.commit()
         _auth_bump("with_key", digest[:8], row[2] or "", evidence="key", client=client)
         return {"id": row[0], "name": row[1] or row[0], "key_id": digest[:8], "key_name": row[2] or ""}
-    if REQUIRE_KEY:
+    # 2026-12-12：改用运行时开关（env MEM_REQUIRE_KEY / 面板 memRequireKey），免重启收紧。
+    if require_key_now():
         _auth_bump("no_key", evidence="unknown", client=client)
         return None
     _auth_bump("no_key", evidence="off", client=client)
@@ -4365,6 +4366,10 @@ def select_recall(query: str, user_id: str, limit: int = 5,
         key = (r.get("source"), r.get("id"))
         if conversation_id and r.get("id") == conversation_id:
             continue
+        # A1：agent 记忆分层——非本实体可见的 doc 不注入（会话/规则不受影响）
+        if scope_keys and r.get("source") == "mem.doc" \
+                and not path_in_scope(str(r.get("id") or ""), scope_keys):
+            continue
         snippet = (r.get("snippet") or "").lstrip()
         if snippet.startswith("You are the ") or snippet.startswith("You are a "):
             continue
@@ -4393,6 +4398,23 @@ def select_recall(query: str, user_id: str, limit: int = 5,
                   if r.get("source") == "mem.doc"
                   and str(r.get("kind") or "") not in ("rule", "redline")
                   and not _is_state_doc(r)]
+    # A1：向量层在 scope 子集内补召回（词面 topk 截断会漏掉语义相关但词面不命中的
+    # 私有记忆；这里按余弦补，去重后并入文档池再走同一配额/下限）。
+    if scope_keys:
+        try:
+            from . import vec_recall as _vr
+            hits = _vr.recall(q, user_id, topk=_GATE_CANDIDATES_PER_TERM, scope_keys=scope_keys)
+            have = {str(r.get("id")) for r in ranked}
+            for h in hits:
+                pid = str(h.get("path") or "")
+                if not pid or pid in have:
+                    continue
+                have.add(pid)
+                doc_ranked.append({"source": "mem.doc", "id": pid, "kind": "memory",
+                                  "title": "", "snippet": "", "score": float(h.get("sim") or 0),
+                                  "date": None})
+        except Exception:
+            pass  # 向量层降级承诺：不可用就不补，词面结果照用
     conv_ranked = [r for r in ranked if r.get("source") == "mem.conv"]
     docs = _floor(doc_ranked, 0.35, 0.30)
     convs = _floor(conv_ranked, 0.80, 0.25)
@@ -4673,7 +4695,14 @@ def _build_context(merged: list[dict]) -> str:
     return head + "\n".join(blocks)
 
 
-def _rule_hit(rec: dict[str, Any], query: str, project: str = "") -> bool:
+def _rule_hit(rec: dict[str, Any], query: str, project: str = "",
+              gram: bool = False) -> bool:
+    """规则是否命中 query（整词包含 / topics 出现在 query）。
+
+    c043 ⑥：gram=True 时再补一层 2-gram 重叠判定（MEM_SEARCH_RULE_GRAM，默认开）——
+    口语长句按标点切出来的是整段话，整词匹配常落空；规则列表很小（内存），
+    多跑一次 gram 重叠的代价可以忽略。gate 侧调用不传 gram，行为不变。
+    """
     q = (query or "").lower()
     blob = " ".join([
         str(rec.get("title") or ""), str(rec.get("summary") or ""),
@@ -4687,7 +4716,11 @@ def _rule_hit(rec: dict[str, Any], query: str, project: str = "") -> bool:
     # 中文兜底（2026-11-20）：中文 query 没有空格/标点时上面按分隔符切词会切出
     # 「整句」一个 term，`整句 in blob` 恒 False——topics 匹配在中文下形同虚设。
     # topics 是规则作者显式声明的检索词，整词出现在 query 里即算命中，误报可控。
-    return any(str(t).lower() in q and len(str(t)) >= 2 for t in (rec.get("topics") or []))
+    if any(str(t).lower() in q and len(str(t)) >= 2 for t in (rec.get("topics") or [])):
+        return True
+    if gram:
+        return _rule_gram_score(rec, query) >= 2
+    return False
 
 
 # gate 规则注入上限（2026-11-20 由 5 扩到 8；2026-11-26 再扩到 12）：规则层已有 6 条 pinned，5 条上限会把
@@ -4712,8 +4745,39 @@ def _is_mandatory(rec: dict) -> bool:
     return any(kw in (rec.get("title") or "") for kw in _META_RULE_TITLES)
 
 
+def _agent_chain(agent_id: str, user_id: str = "") -> list[str]:
+    """实体的祖先链（A2）：从父到顶依次收集，供规则继承；无实体/无父返回 []。
+
+    最多向上 6 层防环；读失败返回已收集部分（不拖垮 gate）。
+    """
+    aid = (agent_id or "").strip()
+    if not aid:
+        return []
+    from .config import DEFAULT_USER
+    uid = (user_id or "").strip() or DEFAULT_USER
+    try:
+        chain: list[str] = []
+        cur = aid
+        for _ in range(6):
+            with _conn(MEM_DSN) as c:
+                with c.cursor() as cu:
+                    cu.execute(
+                        "select parent_agent_id from mem.agent_entity "
+                        "where user_id=%s and id=%s", (uid, cur))
+                    row = cu.fetchone()
+            pid = str((row[0] if row else "") or "")
+            if not pid or pid in chain:
+                break
+            chain.append(pid)
+            cur = pid
+        return chain
+    except Exception:
+        return []
+
+
 def _gate_rule_items(user_id: str, query: str, project: str = "", *,
-                     tool: str = "", post: str = "", agent_id: str = "") -> list[dict[str, Any]]:
+                     tool: str = "", post: str = "", agent_id: str = "",
+                     chain: list[str] | None = None) -> list[dict[str, Any]]:
     """已批准的规则注入；mandatory 强制规则独立占席 + 命中规则优先 + 其余按排序填充。
 
     排序口径：mandatory > pinned > redline > 命中 > priority > 时间。
@@ -4725,9 +4789,10 @@ def _gate_rule_items(user_id: str, query: str, project: str = "", *,
     2026-12-23（卡 04 t-20261223-c88291）：按上下文（tool/post/project/agent_id）过滤
     mem.rule.applies_to；context 拿不到的维度传空 → 只投放 applies_to 为空的全局规则。
     """
+    # A2（t-20261217-4e7616）：传入 agent_id 时叠加该实体的私有规则（含父链）
     rows = [r for r in _rules.active(user_id, tool=tool, post=post,
                                      project=project, agent_id=agent_id,
-                                     filter_context=True)
+                                     chain=chain, filter_context=True)
             if r.get("kind") in ("rule", "redline")]
     if not rows:
         return []
@@ -4857,7 +4922,7 @@ def gate(query: str, user_id: str, source: str = "gate", conversation_id: str = 
          role: str = "user", limit: int = 5, turn: int | None = None,
          include_pending: bool = False, log_sink: dict | None = None,
          mode: str = "", tool: str = "", post: str = "",
-         agent_id: str = "") -> dict:
+         agent_id: str = "", chain: list[str] | None = None) -> dict:
     """Blocking pre-answer gate: log the prompt, retrieve context, return it.
 
     2026-11-18：按阶段计时（ingest / recall / core / assemble / log）写进 gate_log.stage_ms，
@@ -4878,7 +4943,8 @@ def gate(query: str, user_id: str, source: str = "gate", conversation_id: str = 
     if (mode or "").strip().lower() in ("fast", "l1", "index"):
         _fast = gate_fast(query, user_id, source, conversation_id, role, limit,
                           include_pending, log_sink, tool=_tool_ctx, post=post,
-                          agent_id=agent_id)
+                          agent_id=agent_id,
+                          chain=chain or ((_agent_chain(agent_id, user_id) or None) if agent_id else None))
         _fast["query_strip"] = _query_clean.summary(_strip_info)
         return _fast
     t0 = time.monotonic()
@@ -4929,7 +4995,8 @@ def gate(query: str, user_id: str, source: str = "gate", conversation_id: str = 
             except Exception:
                 nav_issue = None  # 导航层出任何问题都退回原召回路径
         if not merged:
-            merged = select_recall(q, user_id, limit, conversation_id, include_pending)
+            merged = select_recall(q, user_id, limit, conversation_id, include_pending,
+                                   agent_id=agent_id)
         lap = _lap("recall", lap)
         # P5 core 常驻（零 DDL）：不管检索有没有命中，core 条目无条件进上下文。
         # 2026-11-17 加字符预算：先按 last_hit 倒序（最新的优先占预算）→ budget() 截断
@@ -4984,7 +5051,8 @@ def gate(query: str, user_id: str, source: str = "gate", conversation_id: str = 
         rule_items: list[dict[str, Any]] = []
         try:
             rule_items = _gate_rule_items(user_id, q, proj.get("project") or "",
-                                          tool=_tool_ctx, post=post, agent_id=agent_id)
+                                          tool=_tool_ctx, post=post, agent_id=agent_id,
+                                          chain=(_agent_chain(agent_id, user_id) or None) if agent_id else None)
             if rule_items:
                 rule_ids = {item.get("id") for item in rule_items}
                 merged = [r for r in merged if r.get("id") not in rule_ids]
@@ -5727,10 +5795,13 @@ def gate_fast(query: str, user_id: str, source: str = "gate", conversation_id: s
         _degrade("project", exc)
     _lap("project", lap)
 
+    if agent_id and chain is None:
+        chain = _agent_chain(agent_id, user_id) or None
     rules: list[dict[str, Any]] = []
     try:
         rules = _gate_rule_items(user_id, q, proj.get("project") or "",
-                                 tool=tool, post=post, agent_id=agent_id)
+                                 tool=tool, post=post, agent_id=agent_id,
+                                 chain=chain)
     except Exception as exc:
         _degrade("rules", exc)
         rules = []

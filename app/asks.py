@@ -38,7 +38,7 @@ from .json_out import SafeJSONResponse as JSONResponse
 
 from .console import _rows
 from .config import DEFAULT_USER
-from .console_auth import session_from_request
+from .console_auth import session_from_request, api_key_owner as console_api_key_ok
 from . import work_window as ww
 from .task_board import _exec, _one, audit, create_card, move_card, write_auth
 
@@ -671,10 +671,11 @@ async def asks_create(request: Request) -> JSONResponse:
 
 
 async def asks_reply(request: Request) -> JSONResponse:
-    """面板拍板：只认登录会话（页面不带令牌）。"""
+    """面板拍板：登录会话优先；winTool 桌面端用 owner api key（t-20261219 mempanel 移植）。"""
     session = session_from_request(request)
-    if not session:
-        return JSONResponse({"ok": False, "error": "拍板只认登录会话，请重新登录"}, status_code=401)
+    by_api_key = bool((request.headers.get("x-api-key") or "").strip()) and console_api_key_ok(request)
+    if not session and not by_api_key:
+        return JSONResponse({"ok": False, "error": "拍板只认登录会话或 owner api key，请重新登录"}, status_code=401)
     body, bad = await _body(request)
     if bad:
         return bad
@@ -683,7 +684,7 @@ async def asks_reply(request: Request) -> JSONResponse:
         str(body.get("ask_key") or body.get("id") or ""),
         str(body.get("answer_key") or body.get("key") or ""),
         str(body.get("answer_note") or body.get("note") or ""),
-        f"page:{session.get('user') or 'owner'}",
+        f"page:{session.get('user') or 'owner'}" if session else "apikey:owner",
     )
     if not res.get("ok"):
         code = 409 if "不重复拍板" in res["error"] else 400

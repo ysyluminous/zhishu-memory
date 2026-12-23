@@ -45,14 +45,17 @@ def _expired_cookie(user: str = "owner") -> str:
 
 
 class FakeRequest:
-    """够用就行的 Request 替身：看板鉴权只看 cookies 和两个 header。"""
+    """够用就行的 Request 替身：看板鉴权只看 cookies 和三个 header。"""
 
-    def __init__(self, token: str = "", cookie: str = "", bearer: str = "") -> None:
+    def __init__(self, token: str = "", cookie: str = "", bearer: str = "",
+                 api_key: str = "") -> None:
         self.headers: dict[str, str] = {}
         if token:
             self.headers["x-review-token"] = token
         if bearer:
             self.headers["authorization"] = f"Bearer {bearer}"
+        if api_key:
+            self.headers["x-api-key"] = api_key
         self.cookies = {ca.COOKIE: cookie} if cookie else {}
 
 
@@ -81,6 +84,21 @@ def check_token() -> None:
            tb.write_auth(FakeRequest(cookie="owner.伪造")) == (False, "none"))
         ok("会话优先于令牌（两条都带时记 session）",
            tb.write_auth(FakeRequest(cookie=good_cookie, token="secret-review-token")) == (True, "session"))
+
+        # winTool 桌面端路线（t-20261219）：owner api key 放行，非 owner/无效不放行。
+        # console_auth.api_key_owner 要连库解析 key，测试里直接替换本模块的绑定。
+        saved_key_ok = tb.console_api_key_ok
+        tb.console_api_key_ok = lambda req: bool(req.headers.get("x-api-key") == "owner-key")
+        try:
+            ok("owner api key 通过（记 via=apikey）",
+               tb.write_auth(FakeRequest(api_key="owner-key")) == (True, "apikey"))
+            ok("非 owner api key 拒", tb.write_auth(FakeRequest(api_key="other-key")) == (False, "none"))
+            ok("会话优先于 api key",
+               tb.write_auth(FakeRequest(cookie=good_cookie, api_key="owner-key")) == (True, "session"))
+            ok("令牌优先于 api key",
+               tb.write_auth(FakeRequest(token="secret-review-token", api_key="owner-key")) == (True, "token"))
+        finally:
+            tb.console_api_key_ok = saved_key_ok
 
         # fail-closed：服务端没配令牌 → 令牌路线一律拒；会话路线不受影响
         tb.REVIEW_TOKEN = ca.REVIEW_TOKEN = ""

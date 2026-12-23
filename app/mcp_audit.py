@@ -25,7 +25,7 @@ from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
 from . import service
-from .config import BASE, DEFAULT_USER, REQUIRE_KEY
+from .config import BASE, DEFAULT_USER, require_key_now
 
 _ENABLED = os.getenv("MEM_MCP_AUDIT", "1") != "0"
 AUDIT_DIR = Path(os.getenv("MEM_AUDIT_DIR") or (BASE / "logs"))
@@ -163,7 +163,7 @@ async def _identity(request: Any) -> dict[str, Any]:
     if key:
         user, resolved = await _resolve_user(key)
         auth = "key" if user else ("invalid" if resolved else "error")
-    elif REQUIRE_KEY:
+    elif require_key_now():
         auth = "missing"
     else:
         user = {"id": DEFAULT_USER, "name": DEFAULT_USER}

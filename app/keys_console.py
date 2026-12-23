@@ -8,7 +8,8 @@
 - 「添加名称和备注，可以点密码可见查看之前生成的 key」→ 新 key 的明文入
   mem.api_key.key_plain，老 key 只有哈希、key_plain 为 NULL（页面显示「未存明文」）。
 
-鉴权：三个端点都走 session_from_request（登录 cookie），不另造权限体系。
+鉴权：优先登录会话（cookie）；无 cookie 时放行 owner(DEFAULT_USER) 名下的有效 api key
+（winTool 桌面端 mempanel 移植，2026-12-19；与 console_auth 中间件同一口径，非 owner key 不放行）。
 审计：复用 console_auth.audit 落同一份 JSONL，动作 keys_create / keys_revoke。
 """
 from __future__ import annotations
@@ -17,14 +18,23 @@ import anyio
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from .console_auth import audit, session_from_request
+from .console_auth import PANEL_USER, api_key_owner, audit, session_from_request
 from . import keys as keys_mod
 
 
 def _guard(request: Request) -> dict[str, str] | None:
-    """登录会话校验；返回 {"user": ...} 或 None（调用方回 401）。"""
+    """登录会话校验；返回 {"user": ...} 或 None（调用方回 401）。
+
+    两条等价凭据：① 浏览器登录 cookie；② winTool 桌面端的 owner api key
+    （x-api-key，经 console_auth.api_key_owner 校验 DEFAULT_USER 名下有效 key）。
+    桌面端没有 cookie，放行后与 /console/api/* 其余端点同权限，不新造接口。
+    """
     sess = session_from_request(request)  # {"user": ..., "exp": ...} 或 None
-    return sess or None
+    if sess:
+        return sess
+    if api_key_owner(request):
+        return {"user": PANEL_USER}
+    return None
 
 
 async def keys_list(request: Request) -> JSONResponse:
