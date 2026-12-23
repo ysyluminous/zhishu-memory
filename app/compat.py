@@ -140,9 +140,10 @@ _FRONTmatter = (
 )
 
 
-def _render_block(item: dict[str, Any], version: int, text: str) -> str:
+def _render_block(item: dict[str, Any], version: int, text: str,
+                  digest: str = "") -> str:
     """按工具格式渲染整块：普通工具用 HTML 注释，Qoder 用 frontmatter + 注释。"""
-    core = block(version, text)
+    core = block(version, text, digest)
     if item.get("format") == "frontmatter":
         return _FRONTmatter + "\n" + core
     return core
@@ -155,17 +156,112 @@ def _tool(tool_id: str) -> dict[str, Any]:
     raise ValueError(f"未知工具：{tool_id}")
 
 
-def block(version: int, text: str) -> str:
-    return f"{BEGIN.format(version=version)}\n{text.strip()}\n{END}"
+def block(version: int, text: str, digest: str = "") -> str:
+    """标记块正文；digest（规则摘要）非空时接在提示词之后（仍只改标记块内部）。"""
+    body = (text or "").strip()
+    dg = (digest or "").strip()
+    if dg:
+        body = body + "\n\n" + dg
+    return f"{BEGIN.format(version=version)}\n{body}\n{END}"
 
 
-def _render_onto(item: dict[str, Any], raw: str, version: int, text: str) -> tuple[str, str]:
+# ── 规则摘要（2026-12-23 卡 04 t-20261223-c88291）──────────────────────────
+# 非 MCP 工具（Claude/Codex/WorkBuddy/opencode/cursor…）读的是静态指令块，
+# 以前只能拿到「记忆服务使用顺序」，看不到 mem.rule 里当前生效的规则。
+# 这里把 active 规则按 tool 过滤（applies_to 为空=全局；仅本工具/全局），
+# 取 mandatory/pinned/priority 排序后的前 N 条，压成 ≤1500 字摘要放进块里。
+DIGEST_MAX_CHARS = 1500
+DIGEST_LIMIT = 30
+DIGEST_SUMMARY_CHARS = 80
+DIGEST_TITLE_CHARS = 80
+
+
+def format_rule_digest(rows: list[dict[str, Any]] | None, *, tool: str = "",
+                       max_chars: int = DIGEST_MAX_CHARS,
+                       limit: int = DIGEST_LIMIT) -> str:
+    """纯函数：把规则记录格式化成摘要素（预算 ≤ max_chars、条数 ≤ limit）。
+
+    过滤：rule/redline、未删除、applies_to 与 tool 匹配（空 applies_to = 全局；
+    带 posts/projects/agents 限制的规则留给 gate，不进全局文件）。
+    """
+    try:
+        from . import rules as _rules
+    except Exception:
+        return ""
+    picked = []
+    for rec in rows or []:
+        if not isinstance(rec, dict):
+            continue
+        if rec.get("deleted") or rec.get("approved") is False:
+            continue
+        if (rec.get("kind") or "rule") not in ("rule", "redline"):
+            continue
+        if not _rules.rule_matches(rec, tool=tool):
+            continue
+        picked.append(rec)
+    picked.sort(key=lambda r: (bool(r.get("mandatory")), bool(r.get("pinned")),
+                               int(r.get("priority") or 0), str(r.get("ts") or "")),
+                reverse=True)
+    header = "## 当前规则摘要（mem.rule · 按工具过滤；完整正文用 gate/doc_get）"
+    try:
+        max_chars = max(0, int(max_chars))
+        limit = max(0, int(limit))
+    except (TypeError, ValueError):
+        return ""
+    if max_chars <= len(header):
+        return ""
+    lines: list[str] = []
+    used = len(header)
+    for rec in picked:
+        if len(lines) >= limit:
+            break
+        title = str(rec.get("title") or "").strip().replace("\n", " ")
+        if not title:
+            continue
+        if len(title) > DIGEST_TITLE_CHARS:
+            title = title[:DIGEST_TITLE_CHARS] + "…"
+        summary = str(rec.get("summary") or "").strip().replace("\n", " ")
+        if summary:
+            if len(summary) > DIGEST_SUMMARY_CHARS:
+                summary = summary[:DIGEST_SUMMARY_CHARS] + "…"
+            summary = "：" + summary
+        tag = " 强制" if rec.get("mandatory") else (" pin" if rec.get("pinned") else "")
+        line = (f"- [{rec.get('kind') or 'rule'}/{int(rec.get('priority') or 0)}{tag}] "
+                f"{title}{summary}")
+        if used + 1 + len(line) > max_chars:
+            break
+        lines.append(line)
+        used += 1 + len(line)
+    if not lines:
+        return ""
+    return header + "\n" + "\n".join(lines)
+
+
+def rule_digest(tool: str = "", *, max_chars: int = DIGEST_MAX_CHARS,
+                limit: int = DIGEST_LIMIT) -> str:
+    """从 mem.rule 取当前 active 规则生成摘要（DB/规则层异常时返回空串，不拖垮写入）。"""
+    if (os.getenv("MEM_COMPAT_RULE_DIGEST", "1") or "1").strip().lower() in (
+            "0", "off", "false", "no"):
+        return ""
+    try:
+        from . import rules as _rules
+        from .config import DEFAULT_USER
+        rows = _rules.active(DEFAULT_USER)
+        return format_rule_digest(rows, tool=tool, max_chars=max_chars, limit=limit)
+    except Exception:
+        return ""
+
+
+def _render_onto(item: dict[str, Any], raw: str, version: int, text: str,
+                 digest: str | None = None) -> tuple[str, str]:
     """把新块套到原文上，返回 (after, 变化说明)。frontmatter 工具整文件重写。"""
-    core = block(version, text)
+    if digest is None:
+        digest = rule_digest(item.get("id") or "")
+    core = block(version, text, digest)
     hit = _BLOCK_RE.search(raw)
     if item.get("format") == "frontmatter":
         # Qoder 规则文件是我们独占的，整文件重写；frontmatter 放最顶；不保留旧正文。
-        after = _render_block(item, version, text) + "\n"
+        after = _render_block(item, version, text, digest) + "\n"
         if hit:
             diff = (f"- 旧块 v{int(hit.group(1))}（{len(hit.group(0))} 字）\n"
                     f"+ 新块 v{version}（{len(core)} 字，含 frontmatter）")

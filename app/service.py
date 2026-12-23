@@ -1094,8 +1094,12 @@ def _with_rule_defaults(rec: dict[str, Any]) -> dict[str, Any]:
     return {**rec, **missing} if missing else rec
 
 
-def rule_list(user_id: str, include_all: bool = False) -> dict[str, Any]:
-    rows = [_with_rule_defaults(r) for r in _rules.active(user_id)]
+def rule_list(user_id: str, include_all: bool = False, *,
+              tool: str = "", post: str = "", project: str = "",
+              limit: int = 0) -> dict[str, Any]:
+    """列规则（只读）。tool/post/project 给定时按 applies_to 过滤（空=仅全局规则）；
+    limit>0 截断（给只读 API / 面板用；默认 0 保持旧行为全量 active）。"""
+    use_filter = bool(tool or post or project)
     if include_all:
         # B1（t-20261207-2d7a0f）：include_all 只放开 approved 过滤，不能把已软作废的规则
         # 又放回来——它此前直接读 _fold()，绕过了 active() 的 supersede 过滤，是漏点之一。
@@ -1103,8 +1107,18 @@ def rule_list(user_id: str, include_all: bool = False) -> dict[str, Any]:
         rows = [_with_rule_defaults(r) for r in _rules._fold().values()
                 if r.get("uid") == user_id and r.get("path") not in voided
                 and not r.get("deleted")]
+        if use_filter:
+            rows = [r for r in rows if _rules.rule_matches(
+                r, tool=tool, post=post, project=project)]
         rows.sort(key=lambda r: (bool(r.get("pinned")), int(r.get("priority") or 0)),
                   reverse=True)
+    elif use_filter:
+        rows = [_with_rule_defaults(r) for r in _rules.active(
+            user_id, tool=tool, post=post, project=project, filter_context=True)]
+    else:
+        rows = [_with_rule_defaults(r) for r in _rules.active(user_id)]
+    if limit and int(limit) > 0:
+        rows = rows[: int(limit)]
     return {"ok": True, "count": len(rows), "rules": rows, "stats": _rules.stats(user_id)}
 
 
@@ -3511,7 +3525,8 @@ def _is_mandatory(rec: dict) -> bool:
     return any(kw in (rec.get("title") or "") for kw in _META_RULE_TITLES)
 
 
-def _gate_rule_items(user_id: str, query: str, project: str = "") -> list[dict[str, Any]]:
+def _gate_rule_items(user_id: str, query: str, project: str = "", *,
+                     tool: str = "", post: str = "", agent_id: str = "") -> list[dict[str, Any]]:
     """已批准的规则注入；mandatory 强制规则独立占席 + 命中规则优先 + 其余按排序填充。
 
     排序口径：mandatory > pinned > redline > 命中 > priority > 时间。
@@ -3519,8 +3534,14 @@ def _gate_rule_items(user_id: str, query: str, project: str = "") -> list[dict[s
       1) mandatory 规则全量入选，**不占 _GATE_RULE_MAX 名额**——不被任何上限淹没；
       2) 剩余名额里，命中规则最多占一半，其余按全局排序填；
     这样「规则一多就把元规则挤到第 40 名」的问题从结构上不再可能发生。
+
+    2026-12-23（卡 04 t-20261223-c88291）：按上下文（tool/post/project/agent_id）过滤
+    mem.rule.applies_to；context 拿不到的维度传空 → 只投放 applies_to 为空的全局规则。
     """
-    rows = [r for r in _rules.active(user_id) if r.get("kind") in ("rule", "redline")]
+    rows = [r for r in _rules.active(user_id, tool=tool, post=post,
+                                     project=project, agent_id=agent_id,
+                                     filter_context=True)
+            if r.get("kind") in ("rule", "redline")]
     if not rows:
         return []
     for rec in rows:
@@ -3648,7 +3669,8 @@ def _nav_context(issue: dict, user_id: str, query: str, limit: int = 5) -> list[
 def gate(query: str, user_id: str, source: str = "gate", conversation_id: str = "",
          role: str = "user", limit: int = 5, turn: int | None = None,
          include_pending: bool = False, log_sink: dict | None = None,
-         mode: str = "") -> dict:
+         mode: str = "", tool: str = "", post: str = "",
+         agent_id: str = "") -> dict:
     """Blocking pre-answer gate: log the prompt, retrieve context, return it.
 
     2026-11-18：按阶段计时（ingest / recall / core / assemble / log）写进 gate_log.stage_ms，
@@ -3661,9 +3683,15 @@ def gate(query: str, user_id: str, source: str = "gate", conversation_id: str = 
     _strip_info = _query_clean.strip(query or "")
     _query_clean.log_strip(_strip_info, source, conversation_id, turn)
     query = _strip_info["clean"]
+    # 卡 04：调用方没显式给 tool 时，source 若本身是工具名（dsh/opencode/claude…）则当上下文用；
+    # 通用来源（gate/mcp）不算上下文，避免把全局规则误当作用域命中。
+    _tool_ctx = (tool or "").strip()
+    if not _tool_ctx and source not in ("", "gate", "mcp"):
+        _tool_ctx = source
     if (mode or "").strip().lower() in ("fast", "l1", "index"):
         _fast = gate_fast(query, user_id, source, conversation_id, role, limit,
-                          include_pending, log_sink)
+                          include_pending, log_sink, tool=_tool_ctx, post=post,
+                          agent_id=agent_id)
         _fast["query_strip"] = _query_clean.summary(_strip_info)
         return _fast
     t0 = time.monotonic()
@@ -3768,7 +3796,8 @@ def gate(query: str, user_id: str, source: str = "gate", conversation_id: str = 
             pass
         rule_items: list[dict[str, Any]] = []
         try:
-            rule_items = _gate_rule_items(user_id, q, proj.get("project") or "")
+            rule_items = _gate_rule_items(user_id, q, proj.get("project") or "",
+                                          tool=_tool_ctx, post=post, agent_id=agent_id)
             if rule_items:
                 rule_ids = {item.get("id") for item in rule_items}
                 merged = [r for r in merged if r.get("id") not in rule_ids]
@@ -4382,7 +4411,8 @@ def _render_fast_rule_block(items: list[dict[str, Any]]) -> str:
 
 def gate_fast(query: str, user_id: str, source: str = "gate", conversation_id: str = "",
               role: str = "user", limit: int = 5, include_pending: bool = False,
-              log_sink: dict | None = None) -> dict:
+              log_sink: dict | None = None, *, tool: str = "",
+              post: str = "", agent_id: str = "") -> dict:
     """L1 快车道：只出索引（规则全文截断 + 事项卡 + 文档标题/描述/路径）。"""
     t0 = time.monotonic()
     stages: dict[str, int] = {}
@@ -4421,7 +4451,8 @@ def gate_fast(query: str, user_id: str, source: str = "gate", conversation_id: s
 
     rules: list[dict[str, Any]] = []
     try:
-        rules = _gate_rule_items(user_id, q, proj.get("project") or "")
+        rules = _gate_rule_items(user_id, q, proj.get("project") or "",
+                                 tool=tool, post=post, agent_id=agent_id)
     except Exception as exc:
         _degrade("rules", exc)
         rules = []

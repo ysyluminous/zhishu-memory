@@ -903,6 +903,29 @@ def compat_effect(request: Request) -> JSONResponse:
                          "db_error": db_error})
 
 
+def rules_api(request: Request) -> JSONResponse:
+    """GET /console/api/rules?tool=&post=&project=&limit=：只读列 mem.rule（2026-12-23 卡 04）。
+
+    鉴权：挂在 /console/api/* 下，由 ConsoleAuthMiddleware 统一管
+    （浏览器登录 cookie / x-review-token / winTool 的 owner x-api-key）；只读，无写端点。
+    tool/post/project 给定时按 applies_to 过滤（不传=全部 active 规则）。
+    """
+    try:
+        from . import service
+        q = request.query_params
+        res = service.rule_list(
+            DEFAULT_USER,
+            tool=str(q.get("tool") or "").strip(),
+            post=str(q.get("post") or "").strip(),
+            project=str(q.get("project") or "").strip(),
+            limit=_limit(request, default=50, cap=500),
+        )
+        return JSONResponse(res)
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": f"{type(exc).__name__}: {exc}"},
+                            status_code=500)
+
+
 def register_console(mcp) -> None:
     """把控制台挂到服务本体的同源路径上（不走 DSH、不另起端口）。"""
     global _SERVER
@@ -914,6 +937,7 @@ def register_console(mcp) -> None:
     mcp.custom_route("/console/api/ctx", methods=["GET"])(ctx_list)
     mcp.custom_route("/console/api/ctx/detail", methods=["GET"])(ctx_detail)
     mcp.custom_route("/console/api/gate", methods=["GET"])(gate_log)
+    mcp.custom_route("/console/api/rules", methods=["GET"])(rules_api)
     mcp.custom_route("/console/api/docs", methods=["GET"])(docs)
     mcp.custom_route("/console/api/doc", methods=["GET"])(doc_detail)
     mcp.custom_route("/console/api/doc/versions", methods=["GET"])(doc_versions)
