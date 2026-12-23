@@ -391,19 +391,34 @@ def review(doc_id: str, decision: str = "pass", reason: str = "") -> dict[str, A
 @mcp.tool
 def rule_set(doc_id: str, priority: int | None = None, pinned: bool | None = None,
              project: str | None = None, topics: str | None = None,
-             note: str = "") -> dict[str, Any]:
-    """AI 把已存在的记忆提权成规则：调 priority/pin/project/topics，写入规则层。"""
+             note: str = "", scope: str | None = None,
+             applies_to: str | dict[str, Any] | None = None,
+             review_on: str | None = None,
+             supersedes: str | None = None) -> dict[str, Any]:
+    """AI 把已存在的记忆提权成规则：调 priority/pin/project/topics，写入规则层。
+
+    2026-12-23 新增（卡 03）：scope（global|project|post|tool|agent）、
+    applies_to（JSON 字符串或 dict，例 {"tools":["opencode"],"posts":["post:ops"],
+    "projects":["zhishu"],"agents":["wintool"]}；空=全局）、
+    review_on（YYYY-MM-DD 或空串清空）、supersedes（被取代旧 path）。
+    未传的参数保留旧值；每次更新 version+1 并记 mem.rule_history。
+    """
     try:
         user = _need_user()
         return service.rule_set(user["id"], doc_id, priority=priority, pinned=pinned,
-                                project=project, topics=topics, note=note)
+                                project=project, topics=topics, note=note,
+                                scope=scope, applies_to=applies_to,
+                                review_on=review_on, supersedes=supersedes)
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
 
 @mcp.tool
 def rule_list(include_all: bool = False) -> dict[str, Any]:
-    """列出当前用户生效的规则/权重（include_all=true 连未批准的一起看）。"""
+    """列出当前用户生效的规则/权重（include_all=true 连未批准的一起看）。
+
+    每条含新字段：scope / applies_to / review_on / version / supersedes。
+    """
     try:
         user = _need_user()
         return service.rule_list(user["id"], include_all=include_all)
@@ -1524,7 +1539,8 @@ async def http_ingest(request: Request) -> JSONResponse:
 @mcp.tool
 def gate(query: str, source: str = "mcp", conversation_id: str = "",
          role: str = "user", limit: int = 5, turn: int | None = None,
-         include_pending: bool = False, mode: str = "fast") -> dict[str, Any]:
+         include_pending: bool = False, mode: str = "fast",
+         tool: str = "", post: str = "", agent_id: str = "") -> dict[str, Any]:
     """【每个任务第一步必调】先取规则/红线、事项导航与相关文档，再动手。
 
     返回顺序固定：rules（规则/红线）→ 事项（context 里的 事项导航 + 事项路径）→
@@ -1533,11 +1549,15 @@ def gate(query: str, source: str = "mcp", conversation_id: str = "",
 
     v1 review-gated: 默认不把待审区的内容注入（没审过的结论不该影响判断）。
     mode="fast"：走 L1 索引（只出 标题+描述+路径，1 秒内返回）；正文再 doc_get 按需取。
+    2026-12-23：可选 tool/post/agent_id（缺省用 x-client 头推断 tool）按 applies_to 过滤规则；
+    拿不到上下文时只投放 applies_to 为空的全局规则。
     """
     try:
         user = _need_user()
+        tool_ctx = (tool or "").strip() or _client_from_headers()
         return service.gate(query, user["id"], source, conversation_id, role, limit, turn,
-                            include_pending, mode=mode)
+                            include_pending, mode=mode, tool=tool_ctx,
+                            post=post, agent_id=agent_id)
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
@@ -1588,6 +1608,9 @@ async def http_gate(request: Request) -> JSONResponse:
             bool(body.get("include_pending", False)),
             sink,
             str(body.get("mode", "fast")),
+            str(body.get("tool") or request.headers.get("x-client") or ""),
+            str(body.get("post") or ""),
+            str(body.get("agent_id") or ""),
         )
     except Exception as e:
         return _gate_error_response(e)

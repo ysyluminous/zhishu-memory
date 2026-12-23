@@ -24,6 +24,9 @@ for _key, _val in {
     "MEM_DATA_DIR": _DATA,
     "MEM_ISSUES_DIR": _DATA / "issues",
     "MEM_RULES_PATH": _DATA / "audit" / "rules.jsonl",
+    # 2026-12-23 卡 02：默认后端已切 PG（mem.rule）；测试集仍走临时 JSONL，
+    # 避免单测误连/误写生产 mem.rule。PG 集成用例在 tests/test_rules_pg.py 显式切回 pg。
+    "MEM_RULES_BACKEND": "jsonl",
     "MEM_OBS_PATH": _DATA / "audit" / "observations.jsonl",
     "MEM_ACTIONS_DIR": _DATA / "actions",
     "MEM_AUDIT_DIR": _DATA / "audit",
@@ -32,6 +35,9 @@ for _key, _val in {
     "MEM_TOPICS": _DATA / "topics",
 }.items():
     os.environ.setdefault(_key, str(_val))
+
+# 卡 02：测试集强制走临时 JSONL（避免误连/误写生产 mem.rule）；PG 用例自己显式切 pg。
+os.environ["MEM_RULES_BACKEND"] = "jsonl"
 
 # 测试期间不要往宿主日志里灌噪音
 os.environ.setdefault("JSONL_READ_LOG", "0")

@@ -86,6 +86,9 @@ export const api = {
   compatRuleDelete: (payload) => postJSON('/console/api/compat/rules/delete', payload),
   compatApplyAll: (payload = {}) => postJSON('/console/api/compat/apply-all', payload),
   compatEffect: ({ days = 7 } = {}) => getJSON(`/console/api/compat/effect${qs({ days })}`),
+  // 兼容 AI 上下行审计日志（卡 L1 t-20261223-68f9c8）：只读 mem.sync_log
+  syncLog: ({ tool = '', direction = '', limit = 50 } = {}) =>
+    getJSON(`/console/api/sync_log${qs({ tool, direction, limit })}`),
   // 任务看板：读写都走登录会话 cookie（2026-11-29 起不再带审核令牌）。
   tasks: ({ q = '', col = '', batch = '', kind = '', recent_done_days = 0, limit = 500, offset = 0, quadrant = '', sort = 'order' } = {}) =>
     getJSON(`/console/api/tasks${qs({ q, col, batch, kind, recent_done_days, limit, offset, quadrant, sort })}`),

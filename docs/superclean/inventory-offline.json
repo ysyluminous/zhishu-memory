@@ -1,0 +1,3496 @@
+{
+  "generated_by": "scripts/registry_inventory_offline.py",
+  "note": "离线盘点：线上 12-04 registry 快照 + 12-23 MCP doc.kind 数字；DB 直连 blocked（旧密码认证失败），行数/实时表集合待 DB 可连后跑 docs/superclean/01-live-queries.sql 确认",
+  "sources": {
+    "registry_snapshot": {
+      "path": "docs/superclean/snapshots/entity-registry-20261204/backfill.sql",
+      "sha256": "b13310cf6abbd01c9b60813d5eebc7c2e237ce76eeec030eda288963a4cd769c",
+      "rows": 91
+    },
+    "migrations_dir": "migrations/*.sql",
+    "doc_kind_live": {
+      "as_of": "2026-12-23 (MCP query, DB direct blocked)",
+      "total": 6675
+    }
+  },
+  "counts": {
+    "registry_entities": 91,
+    "registry_distinct_primary_tables": 64,
+    "migration_mem_tables_total": 91,
+    "migration_mem_tables_after_exempt": 89,
+    "exempt_tables": {
+      "doc_version": "文档版本历史（mem.doc 的从表），无独立实体语义，12-04 快照起豁免登记",
+      "_snapshot_meta": "2026-11-29 baseline 快照元数据表，非业务实体（registry 里另有同名实体行）",
+      "entity_registry": "注册表自身，不登记自己"
+    },
+    "unregistered_tables": 26,
+    "registered_tables_missing_in_migrations": 0,
+    "doc_entities": 25,
+    "live_doc_kinds": 26,
+    "unregistered_doc_kinds": 1,
+    "registered_doc_kinds_without_live_data": 0
+  },
+  "unregistered_tables": [
+    {
+      "table": "_bak_org_post_20261221",
+      "first_seen": {
+        "file": "2026-12-21-post-merge.sql",
+        "line": 38
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-21-post-merge.sql",
+          "line": 38
+        }
+      ]
+    },
+    {
+      "table": "_bak_org_post_holder_20261221",
+      "first_seen": {
+        "file": "2026-12-21-post-merge.sql",
+        "line": 40
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-21-post-merge.sql",
+          "line": 40
+        }
+      ]
+    },
+    {
+      "table": "_bak_post_pre_merge_20261221",
+      "first_seen": {
+        "file": "2026-12-21-post-merge.sql",
+        "line": 36
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-21-post-merge.sql",
+          "line": 36
+        }
+      ]
+    },
+    {
+      "table": "agent_heartbeat",
+      "first_seen": {
+        "file": "2026-12-07-agent-watchdog.sql",
+        "line": 4
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-07-agent-watchdog.sql",
+          "line": 4
+        }
+      ]
+    },
+    {
+      "table": "agent_job",
+      "first_seen": {
+        "file": "2026-12-05-agent-job.sql",
+        "line": 10
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-05-agent-job.sql",
+          "line": 10
+        }
+      ]
+    },
+    {
+      "table": "agent_llm_call",
+      "first_seen": {
+        "file": "2026-12-06-agent-llm-call.sql",
+        "line": 8
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-06-agent-llm-call.sql",
+          "line": 8
+        }
+      ]
+    },
+    {
+      "table": "agent_msg",
+      "first_seen": {
+        "file": "2026-12-07-agent-watchdog.sql",
+        "line": 11
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-07-agent-watchdog.sql",
+          "line": 11
+        }
+      ]
+    },
+    {
+      "table": "agent_task",
+      "first_seen": {
+        "file": "2026-12-07-agent-watchdog.sql",
+        "line": 28
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-07-agent-watchdog.sql",
+          "line": 28
+        }
+      ]
+    },
+    {
+      "table": "client_device",
+      "first_seen": {
+        "file": "2026-12-20-client-device.sql",
+        "line": 14
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-20-client-device.sql",
+          "line": 14
+        }
+      ]
+    },
+    {
+      "table": "entity_register_suggestion",
+      "first_seen": {
+        "file": "2026-12-05-entity-register-suggestion.sql",
+        "line": 8
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-05-entity-register-suggestion.sql",
+          "line": 8
+        }
+      ]
+    },
+    {
+      "table": "flywheel_metric",
+      "first_seen": {
+        "file": "2026-11-14-metric.sql",
+        "line": 22
+      },
+      "all_migrations": [
+        {
+          "file": "2026-11-14-metric.sql",
+          "line": 22
+        }
+      ]
+    },
+    {
+      "table": "post_holder",
+      "first_seen": {
+        "file": "2026-12-21-post-merge.sql",
+        "line": 122
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-21-post-merge.sql",
+          "line": 122
+        }
+      ]
+    },
+    {
+      "table": "rsi_metric",
+      "first_seen": {
+        "file": "2026-12-07-rsi-loop.sql",
+        "line": 5
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-07-rsi-loop.sql",
+          "line": 5
+        }
+      ]
+    },
+    {
+      "table": "rsi_plan",
+      "first_seen": {
+        "file": "2026-12-07-rsi-loop.sql",
+        "line": 15
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-07-rsi-loop.sql",
+          "line": 15
+        }
+      ]
+    },
+    {
+      "table": "self_iter_candidate",
+      "first_seen": {
+        "file": "2026-12-06-self-iter.sql",
+        "line": 33
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-06-self-iter.sql",
+          "line": 33
+        }
+      ]
+    },
+    {
+      "table": "self_iter_job",
+      "first_seen": {
+        "file": "2026-12-06-self-iter.sql",
+        "line": 5
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-06-self-iter.sql",
+          "line": 5
+        }
+      ]
+    },
+    {
+      "table": "self_iter_log",
+      "first_seen": {
+        "file": "2026-12-06-self-iter.sql",
+        "line": 23
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-06-self-iter.sql",
+          "line": 23
+        }
+      ]
+    },
+    {
+      "table": "sys_delete",
+      "first_seen": {
+        "file": "2026-12-07-sys-delete.sql",
+        "line": 8
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-07-sys-delete.sql",
+          "line": 8
+        }
+      ]
+    },
+    {
+      "table": "team_crew",
+      "first_seen": {
+        "file": "2026-12-21-team-crew.sql",
+        "line": 18
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-21-team-crew.sql",
+          "line": 18
+        }
+      ]
+    },
+    {
+      "table": "team_flow",
+      "first_seen": {
+        "file": "2026-12-21-team-crew.sql",
+        "line": 49
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-21-team-crew.sql",
+          "line": 49
+        }
+      ]
+    },
+    {
+      "table": "team_member",
+      "first_seen": {
+        "file": "2026-12-20-team-room.sql",
+        "line": 28
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-20-team-room.sql",
+          "line": 28
+        }
+      ]
+    },
+    {
+      "table": "team_message",
+      "first_seen": {
+        "file": "2026-12-20-team-room.sql",
+        "line": 47
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-20-team-room.sql",
+          "line": 47
+        }
+      ]
+    },
+    {
+      "table": "team_room",
+      "first_seen": {
+        "file": "2026-12-20-team-room.sql",
+        "line": 14
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-20-team-room.sql",
+          "line": 14
+        }
+      ]
+    },
+    {
+      "table": "team_ws_ticket",
+      "first_seen": {
+        "file": "2026-12-22-team-ws-ticket.sql",
+        "line": 8
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-22-team-ws-ticket.sql",
+          "line": 8
+        }
+      ]
+    },
+    {
+      "table": "watchdog_log",
+      "first_seen": {
+        "file": "2026-12-07-agent-watchdog.sql",
+        "line": 20
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-07-agent-watchdog.sql",
+          "line": 20
+        }
+      ]
+    },
+    {
+      "table": "workbuddy_file",
+      "first_seen": {
+        "file": "2026-12-05-workbuddy-file.sql",
+        "line": 3
+      },
+      "all_migrations": [
+        {
+          "file": "2026-12-05-workbuddy-file.sql",
+          "line": 3
+        }
+      ]
+    }
+  ],
+  "registered_tables_missing_in_migrations": [],
+  "doc_kind_gap": {
+    "live_total": 6675,
+    "live_distribution": {
+      "event": 3379,
+      "decision": 1176,
+      "artifact": 908,
+      "doc": 231,
+      "note": 223,
+      "rule": 183,
+      "entity": 71,
+      "skill": 69,
+      "report": 69,
+      "spec": 68,
+      "log": 62,
+      "postmortem": 60,
+      "state": 55,
+      "review": 36,
+      "preset": 32,
+      "fact": 13,
+      "redline": 13,
+      "design": 8,
+      "idea": 7,
+      "plan": 5,
+      "accept": 2,
+      "data": 1,
+      "ctx-health": 1,
+      "flow": 1,
+      "handover": 1,
+      "lesson": 1
+    },
+    "registered_doc_kinds": [
+      "accept",
+      "artifact",
+      "ctx-health",
+      "data",
+      "decision",
+      "design",
+      "doc",
+      "entity",
+      "event",
+      "fact",
+      "flow",
+      "handover",
+      "idea",
+      "lesson",
+      "note",
+      "plan",
+      "postmortem",
+      "preset",
+      "redline",
+      "report",
+      "review",
+      "rule",
+      "skill",
+      "spec",
+      "state"
+    ],
+    "unregistered_doc_kinds": [
+      {
+        "kind": "log",
+        "live_count": 62
+      }
+    ],
+    "registered_doc_kinds_without_live_data": []
+  },
+  "entities_by_l1": {
+    "内容": [
+      {
+        "entity_key": "doc.accept",
+        "name_cn": "验收",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.artifact",
+        "name_cn": "产物",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.ctx-health",
+        "name_cn": "上下文健康",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.data",
+        "name_cn": "数据",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.decision",
+        "name_cn": "决策",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.design",
+        "name_cn": "设计",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.doc",
+        "name_cn": "通用文档",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.entity",
+        "name_cn": "实体条目（文档态）",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.event",
+        "name_cn": "事件",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.fact",
+        "name_cn": "事实（文档态）",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.flow",
+        "name_cn": "流程（文档态）",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.handover",
+        "name_cn": "交接",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.idea",
+        "name_cn": "想法（文档态）",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.lesson",
+        "name_cn": "经验教训",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.note",
+        "name_cn": "笔记",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.plan",
+        "name_cn": "计划",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.postmortem",
+        "name_cn": "复盘",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.preset",
+        "name_cn": "预设（文档态）",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.redline",
+        "name_cn": "红线",
+        "l2_category": "规范",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.report",
+        "name_cn": "报告",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.review",
+        "name_cn": "评审",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.rule",
+        "name_cn": "规范",
+        "l2_category": "规范",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.skill",
+        "name_cn": "技能（文档态）",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.spec",
+        "name_cn": "规格/规范",
+        "l2_category": "规范",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "doc.state",
+        "name_cn": "状态记录",
+        "l2_category": "文档",
+        "primary_table": "mem.doc",
+        "primary_key_col": "path",
+        "is_source_of_truth": false,
+        "status": "active"
+      }
+    ],
+    "知识资产": [
+      {
+        "entity_key": "edge",
+        "name_cn": "关系实例",
+        "l2_category": "图谱",
+        "primary_table": "mem.edge",
+        "primary_key_col": "src,dst,relation",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "entity",
+        "name_cn": "实体实例",
+        "l2_category": "图谱",
+        "primary_table": "mem.entity",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "extract.decision",
+        "name_cn": "决策（提炼）",
+        "l2_category": "提炼",
+        "primary_table": "mem.extract",
+        "primary_key_col": "id",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "extract.fact",
+        "name_cn": "事实",
+        "l2_category": "提炼",
+        "primary_table": "mem.extract",
+        "primary_key_col": "id",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "extract.summary",
+        "name_cn": "摘要",
+        "l2_category": "提炼",
+        "primary_table": "mem.extract",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "graph_edge",
+        "name_cn": "图谱边",
+        "l2_category": "图谱",
+        "primary_table": "mem.graph_edge",
+        "primary_key_col": "src,dst,relation",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "graph_node",
+        "name_cn": "图谱节点",
+        "l2_category": "图谱",
+        "primary_table": "mem.graph_node",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "idea",
+        "name_cn": "想法",
+        "l2_category": "创意",
+        "primary_table": "mem.idea",
+        "primary_key_col": "id",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "idea_step",
+        "name_cn": "想法步骤",
+        "l2_category": "创意",
+        "primary_table": "mem.idea_step",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "preset_registry",
+        "name_cn": "预设注册",
+        "l2_category": "预设",
+        "primary_table": "mem.preset_registry",
+        "primary_key_col": "key",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "prompt_library",
+        "name_cn": "提示词",
+        "l2_category": "提示词",
+        "primary_table": "mem.prompt_library",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "prompt_template",
+        "name_cn": "提示词模板",
+        "l2_category": "提示词",
+        "primary_table": "mem.prompt_template",
+        "primary_key_col": "key,version",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "skill",
+        "name_cn": "技能",
+        "l2_category": "程序",
+        "primary_table": "mem.skill",
+        "primary_key_col": "id",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "source_item",
+        "name_cn": "源条目",
+        "l2_category": "来源",
+        "primary_table": "mem.source_item",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      }
+    ],
+    "身份": [
+      {
+        "entity_key": "ai_roster",
+        "name_cn": "AI 名册",
+        "l2_category": "账号",
+        "primary_table": "mem.ai_roster",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "app_user",
+        "name_cn": "应用用户",
+        "l2_category": "账号",
+        "primary_table": "mem.app_user",
+        "primary_key_col": "id",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "conv",
+        "name_cn": "会话",
+        "l2_category": "会话",
+        "primary_table": "mem.conv",
+        "primary_key_col": "id",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "conv_message",
+        "name_cn": "会话消息",
+        "l2_category": "会话",
+        "primary_table": "mem.conv_message",
+        "primary_key_col": "omni_id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "fly_ctx_turn",
+        "name_cn": "会话轮次",
+        "l2_category": "会话",
+        "primary_table": "mem.fly_ctx_turn",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      }
+    ],
+    "协作": [
+      {
+        "entity_key": "collab_event",
+        "name_cn": "协作事件",
+        "l2_category": "协作任务",
+        "primary_table": "mem.collab_event",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "collab_task.group",
+        "name_cn": "任务组",
+        "l2_category": "协作任务",
+        "primary_table": "mem.collab_task",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "collab_task.task",
+        "name_cn": "任务",
+        "l2_category": "协作任务",
+        "primary_table": "mem.collab_task",
+        "primary_key_col": "id",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "org_post",
+        "name_cn": "岗位",
+        "l2_category": "岗位",
+        "primary_table": "mem.org_post",
+        "primary_key_col": "id",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "org_post_holder",
+        "name_cn": "岗位任职",
+        "l2_category": "岗位",
+        "primary_table": "mem.org_post_holder",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "post",
+        "name_cn": "岗位（旧）",
+        "l2_category": "岗位",
+        "primary_table": "mem.post",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "queue_item",
+        "name_cn": "队列项",
+        "l2_category": "待办",
+        "primary_table": "mem.queue_item",
+        "primary_key_col": "id",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "task",
+        "name_cn": "定时任务",
+        "l2_category": "执行",
+        "primary_table": "mem.task",
+        "primary_key_col": "id",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "task_board",
+        "name_cn": "任务看板",
+        "l2_category": "执行",
+        "primary_table": "mem.task_board",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "task_event",
+        "name_cn": "任务事件",
+        "l2_category": "执行",
+        "primary_table": "mem.task_event",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "task_run_log",
+        "name_cn": "任务运行日志",
+        "l2_category": "执行",
+        "primary_table": "mem.task_run_log",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "todo",
+        "name_cn": "待办",
+        "l2_category": "待办",
+        "primary_table": "mem.todo",
+        "primary_key_col": "id",
+        "is_source_of_truth": true,
+        "status": "active"
+      }
+    ],
+    "治理权限": [
+      {
+        "entity_key": "allow_deny_rule",
+        "name_cn": "允许/拒绝规则",
+        "l2_category": "规则",
+        "primary_table": "mem.allow_deny_rule",
+        "primary_key_col": "id",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "api_key",
+        "name_cn": "API 密钥",
+        "l2_category": "授权",
+        "primary_table": "mem.api_key",
+        "primary_key_col": "key_hash",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "content_grant",
+        "name_cn": "内容授权",
+        "l2_category": "授权",
+        "primary_table": "mem.content_grant",
+        "primary_key_col": "user_id,content_type,content_id",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "content_policy",
+        "name_cn": "内容策略",
+        "l2_category": "规则",
+        "primary_table": "mem.content_policy",
+        "primary_key_col": "content_type,content_id",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "ledger",
+        "name_cn": "台账",
+        "l2_category": "账务",
+        "primary_table": "mem.ledger",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "lifecycle",
+        "name_cn": "生命周期",
+        "l2_category": "状态",
+        "primary_table": "mem.lifecycle",
+        "primary_key_col": "source_item_id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "plan_entitlement",
+        "name_cn": "套餐权益",
+        "l2_category": "权益",
+        "primary_table": "mem.plan_entitlement",
+        "primary_key_col": "plan,capability",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "subscription",
+        "name_cn": "订阅",
+        "l2_category": "权益",
+        "primary_table": "mem.subscription",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      }
+    ],
+    "证据审计": [
+      {
+        "entity_key": "_snapshot_meta",
+        "name_cn": "快照元数据",
+        "l2_category": "快照",
+        "primary_table": "mem._snapshot_meta",
+        "primary_key_col": "snapshot_id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "audit",
+        "name_cn": "审计",
+        "l2_category": "审计",
+        "primary_table": "mem.audit",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "ctx_trace",
+        "name_cn": "上下文轨迹",
+        "l2_category": "轨迹",
+        "primary_table": "mem.ctx_trace",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "gate_log",
+        "name_cn": "门控日志",
+        "l2_category": "门控",
+        "primary_table": "mem.gate_log",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "hindsight_trace",
+        "name_cn": "后见之明轨迹",
+        "l2_category": "轨迹",
+        "primary_table": "mem.hindsight_trace",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "item_state",
+        "name_cn": "事项状态",
+        "l2_category": "状态",
+        "primary_table": "mem.item_state",
+        "primary_key_col": "subject_type,subject_id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "item_state_boundary_guard",
+        "name_cn": "状态边界守卫",
+        "l2_category": "状态",
+        "primary_table": "mem.item_state_boundary_guard",
+        "primary_key_col": "subject_type",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "live_event",
+        "name_cn": "实时事件",
+        "l2_category": "事件",
+        "primary_table": "mem.live_event",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "live_event_archive",
+        "name_cn": "事件归档",
+        "l2_category": "事件",
+        "primary_table": "mem.live_event_archive",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "queue_alert",
+        "name_cn": "队列告警",
+        "l2_category": "告警",
+        "primary_table": "mem.queue_alert",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "supersede",
+        "name_cn": "接替",
+        "l2_category": "删除留痕",
+        "primary_table": "mem.supersede",
+        "primary_key_col": "superseded_id",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "sync_state",
+        "name_cn": "同步状态",
+        "l2_category": "同步",
+        "primary_table": "mem.sync_state",
+        "primary_key_col": "name",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "sys_message",
+        "name_cn": "系统消息",
+        "l2_category": "消息",
+        "primary_table": "mem.sys_message",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "tombstone",
+        "name_cn": "墓碑",
+        "l2_category": "删除留痕",
+        "primary_table": "mem.tombstone",
+        "primary_key_col": "content_hash",
+        "is_source_of_truth": true,
+        "status": "active"
+      }
+    ],
+    "评测": [
+      {
+        "entity_key": "quiz_bank",
+        "name_cn": "考卷题库",
+        "l2_category": "考卷",
+        "primary_table": "mem.quiz_bank",
+        "primary_key_col": "qid",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "quiz_daily",
+        "name_cn": "每日考卷",
+        "l2_category": "考卷",
+        "primary_table": "mem.quiz_daily",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "race_metric",
+        "name_cn": "竞比指标",
+        "l2_category": "评测",
+        "primary_table": "mem.race_metric",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "skill_hit",
+        "name_cn": "技能命中",
+        "l2_category": "评测",
+        "primary_table": "mem.skill_hit",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "test_report",
+        "name_cn": "测试报告",
+        "l2_category": "评测",
+        "primary_table": "mem.test_report",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "token_daily",
+        "name_cn": "每日令牌",
+        "l2_category": "用量",
+        "primary_table": "mem.token_daily",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "usage_counter",
+        "name_cn": "用量计数",
+        "l2_category": "用量",
+        "primary_table": "mem.usage_counter",
+        "primary_key_col": "user_id,metric,period",
+        "is_source_of_truth": false,
+        "status": "active"
+      }
+    ],
+    "运营": [
+      {
+        "entity_key": "ask",
+        "name_cn": "提问",
+        "l2_category": "交互",
+        "primary_table": "mem.ask",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "flow_edge",
+        "name_cn": "流程边",
+        "l2_category": "流程",
+        "primary_table": "mem.flow_edge",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "flow_node",
+        "name_cn": "流程节点",
+        "l2_category": "流程",
+        "primary_table": "mem.flow_node",
+        "primary_key_col": "id",
+        "is_source_of_truth": false,
+        "status": "active"
+      },
+      {
+        "entity_key": "flow_process",
+        "name_cn": "流程定义",
+        "l2_category": "流程",
+        "primary_table": "mem.flow_process",
+        "primary_key_col": "id",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "llm_model",
+        "name_cn": "模型",
+        "l2_category": "模型",
+        "primary_table": "mem.llm_model",
+        "primary_key_col": "id",
+        "is_source_of_truth": true,
+        "status": "active"
+      },
+      {
+        "entity_key": "llm_vendor",
+        "name_cn": "模型厂商",
+        "l2_category": "模型",
+        "primary_table": "mem.llm_vendor",
+        "primary_key_col": "id",
+        "is_source_of_truth": true,
+        "status": "active"
+      }
+    ]
+  },
+  "all_migration_tables": {
+    "_bak_org_post_20261221": [
+      {
+        "file": "2026-12-21-post-merge.sql",
+        "line": 38
+      }
+    ],
+    "_bak_org_post_holder_20261221": [
+      {
+        "file": "2026-12-21-post-merge.sql",
+        "line": 40
+      }
+    ],
+    "_bak_post_pre_merge_20261221": [
+      {
+        "file": "2026-12-21-post-merge.sql",
+        "line": 36
+      }
+    ],
+    "_snapshot_meta": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1372
+      }
+    ],
+    "agent_heartbeat": [
+      {
+        "file": "2026-12-07-agent-watchdog.sql",
+        "line": 4
+      }
+    ],
+    "agent_job": [
+      {
+        "file": "2026-12-05-agent-job.sql",
+        "line": 10
+      }
+    ],
+    "agent_llm_call": [
+      {
+        "file": "2026-12-06-agent-llm-call.sql",
+        "line": 8
+      }
+    ],
+    "agent_msg": [
+      {
+        "file": "2026-12-07-agent-watchdog.sql",
+        "line": 11
+      }
+    ],
+    "agent_task": [
+      {
+        "file": "2026-12-07-agent-watchdog.sql",
+        "line": 28
+      }
+    ],
+    "ai_roster": [
+      {
+        "file": "2026-12-01-collab.sql",
+        "line": 43
+      }
+    ],
+    "allow_deny_rule": [
+      {
+        "file": "2026-12-01-collab.sql",
+        "line": 93
+      }
+    ],
+    "api_key": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1399
+      }
+    ],
+    "app_user": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1412
+      }
+    ],
+    "ask": [
+      {
+        "file": "2026-11-29-ask.sql",
+        "line": 8
+      }
+    ],
+    "audit": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1423
+      }
+    ],
+    "client_device": [
+      {
+        "file": "2026-12-20-client-device.sql",
+        "line": 14
+      }
+    ],
+    "collab_event": [
+      {
+        "file": "2026-12-01-collab-task.sql",
+        "line": 48
+      }
+    ],
+    "collab_task": [
+      {
+        "file": "2026-12-01-collab-task.sql",
+        "line": 12
+      }
+    ],
+    "content_grant": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1439
+      }
+    ],
+    "content_policy": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1453
+      }
+    ],
+    "conv": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1469
+      }
+    ],
+    "conv_message": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1490
+      }
+    ],
+    "ctx_trace": [
+      {
+        "file": "2026-11-17-ctx-trace.sql",
+        "line": 20
+      },
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1508
+      }
+    ],
+    "doc": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1564
+      }
+    ],
+    "doc_version": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1581
+      },
+      {
+        "file": "2026-11-29-doc-version.sql",
+        "line": 48
+      }
+    ],
+    "edge": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1676
+      }
+    ],
+    "entity": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1690
+      }
+    ],
+    "entity_register_suggestion": [
+      {
+        "file": "2026-12-05-entity-register-suggestion.sql",
+        "line": 8
+      }
+    ],
+    "extract": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1703
+      }
+    ],
+    "flow_edge": [
+      {
+        "file": "2026-12-02-flow-model.sql",
+        "line": 29
+      }
+    ],
+    "flow_node": [
+      {
+        "file": "2026-12-02-flow-model.sql",
+        "line": 15
+      }
+    ],
+    "flow_process": [
+      {
+        "file": "2026-12-02-flow-model.sql",
+        "line": 4
+      }
+    ],
+    "fly_ctx_turn": [
+      {
+        "file": "2026-12-02-fly-telemetry.sql",
+        "line": 5
+      }
+    ],
+    "flywheel_metric": [
+      {
+        "file": "2026-11-14-metric.sql",
+        "line": 22
+      }
+    ],
+    "gate_log": [
+      {
+        "file": "2026-11-14-gate-log.sql",
+        "line": 14
+      },
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1721
+      }
+    ],
+    "graph_edge": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1768
+      }
+    ],
+    "graph_node": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1784
+      }
+    ],
+    "hindsight_trace": [
+      {
+        "file": "2026-11-17-ctx-trace.sql",
+        "line": 66
+      },
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1802
+      }
+    ],
+    "idea": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1844
+      }
+    ],
+    "idea_step": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1863
+      }
+    ],
+    "item_state": [
+      {
+        "file": "2026-11-30-item-state.sql",
+        "line": 26
+      }
+    ],
+    "item_state_boundary_guard": [
+      {
+        "file": "2026-11-30-item-state.sql",
+        "line": 85
+      }
+    ],
+    "ledger": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1879
+      }
+    ],
+    "lifecycle": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1897
+      }
+    ],
+    "live_event": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1911
+      }
+    ],
+    "live_event_archive": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1950
+      }
+    ],
+    "llm_model": [
+      {
+        "file": "2026-12-01-org-supply.sql",
+        "line": 33
+      }
+    ],
+    "llm_vendor": [
+      {
+        "file": "2026-12-01-org-supply.sql",
+        "line": 8
+      }
+    ],
+    "org_post": [
+      {
+        "file": "2026-12-01-org-supply.sql",
+        "line": 60
+      }
+    ],
+    "org_post_holder": [
+      {
+        "file": "2026-12-01-org-supply.sql",
+        "line": 82
+      }
+    ],
+    "plan_entitlement": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1971
+      }
+    ],
+    "post": [
+      {
+        "file": "2026-12-02-role-layering.sql",
+        "line": 7
+      }
+    ],
+    "post_holder": [
+      {
+        "file": "2026-12-21-post-merge.sql",
+        "line": 122
+      }
+    ],
+    "preset_registry": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1983
+      },
+      {
+        "file": "2026-11-29-preset-visibility.sql",
+        "line": 13
+      }
+    ],
+    "prompt_library": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1998
+      }
+    ],
+    "prompt_template": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 2017
+      }
+    ],
+    "queue_alert": [
+      {
+        "file": "2026-12-02-0311d5-queue-daemon.sql",
+        "line": 6
+      }
+    ],
+    "queue_item": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 2036
+      }
+    ],
+    "quiz_bank": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 2058
+      }
+    ],
+    "quiz_daily": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 2128
+      }
+    ],
+    "race_metric": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 2200
+      }
+    ],
+    "rsi_metric": [
+      {
+        "file": "2026-12-07-rsi-loop.sql",
+        "line": 5
+      }
+    ],
+    "rsi_plan": [
+      {
+        "file": "2026-12-07-rsi-loop.sql",
+        "line": 15
+      }
+    ],
+    "self_iter_candidate": [
+      {
+        "file": "2026-12-06-self-iter.sql",
+        "line": 33
+      }
+    ],
+    "self_iter_job": [
+      {
+        "file": "2026-12-06-self-iter.sql",
+        "line": 5
+      }
+    ],
+    "self_iter_log": [
+      {
+        "file": "2026-12-06-self-iter.sql",
+        "line": 23
+      }
+    ],
+    "skill": [
+      {
+        "file": "2026-12-01-skill.sql",
+        "line": 11
+      }
+    ],
+    "skill_hit": [
+      {
+        "file": "2026-12-01-skill.sql",
+        "line": 40
+      }
+    ],
+    "source_item": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 2469
+      }
+    ],
+    "subscription": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 2489
+      }
+    ],
+    "supersede": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 1604
+      },
+      {
+        "file": "2026-11-29-doc-version.sql",
+        "line": 27
+      }
+    ],
+    "sync_state": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 2506
+      }
+    ],
+    "sys_delete": [
+      {
+        "file": "2026-12-07-sys-delete.sql",
+        "line": 8
+      }
+    ],
+    "sys_message": [
+      {
+        "file": "2026-12-01-collab.sql",
+        "line": 13
+      }
+    ],
+    "task": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 2517
+      }
+    ],
+    "task_board": [
+      {
+        "file": "2026-11-28-task-board.sql",
+        "line": 23
+      },
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 2540
+      }
+    ],
+    "task_event": [
+      {
+        "file": "2026-11-28-task-board.sql",
+        "line": 63
+      },
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 2590
+      }
+    ],
+    "task_run_log": [
+      {
+        "file": "2026-12-02-task-run-log.sql",
+        "line": 10
+      }
+    ],
+    "team_crew": [
+      {
+        "file": "2026-12-21-team-crew.sql",
+        "line": 18
+      }
+    ],
+    "team_flow": [
+      {
+        "file": "2026-12-21-team-crew.sql",
+        "line": 49
+      }
+    ],
+    "team_member": [
+      {
+        "file": "2026-12-20-team-room.sql",
+        "line": 28
+      }
+    ],
+    "team_message": [
+      {
+        "file": "2026-12-20-team-room.sql",
+        "line": 47
+      }
+    ],
+    "team_room": [
+      {
+        "file": "2026-12-20-team-room.sql",
+        "line": 14
+      }
+    ],
+    "team_ws_ticket": [
+      {
+        "file": "2026-12-22-team-ws-ticket.sql",
+        "line": 8
+      }
+    ],
+    "test_report": [
+      {
+        "file": "2026-12-02-test-report.sql",
+        "line": 4
+      }
+    ],
+    "todo": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 2630
+      }
+    ],
+    "token_daily": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 2650
+      }
+    ],
+    "tombstone": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 2692
+      }
+    ],
+    "usage_counter": [
+      {
+        "file": "2026-11-29-baseline-all.sql",
+        "line": 2705
+      }
+    ],
+    "watchdog_log": [
+      {
+        "file": "2026-12-07-agent-watchdog.sql",
+        "line": 20
+      }
+    ],
+    "workbuddy_file": [
+      {
+        "file": "2026-12-05-workbuddy-file.sql",
+        "line": 3
+      }
+    ]
+  },
+  "registry_entities": [
+    {
+      "id": "doc.event",
+      "entity_key": "doc.event",
+      "name_cn": "事件",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 10,
+      "description": "世界里发生的、带时间的事实记录（append-only）",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"event\", \"state\": \"version/prev_id 版本链\"}",
+      "relations": "[\"derives->extract.*\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.artifact",
+      "entity_key": "doc.artifact",
+      "name_cn": "产物",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 11,
+      "description": "某次工作产出的成果物（代码/文档/报告等）",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"artifact\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.decision",
+      "entity_key": "doc.decision",
+      "name_cn": "决策",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 12,
+      "description": "对某问题拍板的结论与理由",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"decision\"}",
+      "relations": "[\"derives->extract.decision\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.note",
+      "entity_key": "doc.note",
+      "name_cn": "笔记",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 13,
+      "description": "零散记录与备忘",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"note\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.rule",
+      "entity_key": "doc.rule",
+      "name_cn": "规范",
+      "l1_category": "内容",
+      "l2_category": "规范",
+      "parent_key": null,
+      "sort_order": 14,
+      "description": "做事必须遵守的规矩/铁律",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"rule\"}",
+      "relations": "[\"governed-by\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.skill",
+      "entity_key": "doc.skill",
+      "name_cn": "技能（文档态）",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 15,
+      "description": "以文档形态沉淀的技能说明",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"skill\"}",
+      "relations": "[\"refs->skill\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.state",
+      "entity_key": "doc.state",
+      "name_cn": "状态记录",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 16,
+      "description": "某对象在某一时刻的状态快照",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"state\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.report",
+      "entity_key": "doc.report",
+      "name_cn": "报告",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 17,
+      "description": "面向汇报的成文材料",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"report\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.postmortem",
+      "entity_key": "doc.postmortem",
+      "name_cn": "复盘",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 18,
+      "description": "故障/事件后的复盘（现象→根因→修法→预防）",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"postmortem\"}",
+      "relations": "[\"derives\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.entity",
+      "entity_key": "doc.entity",
+      "name_cn": "实体条目（文档态）",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 19,
+      "description": "以文档形态登记的实体条目（区别于图谱实体实例 mem.entity）",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"entity\"}",
+      "relations": "[\"refs->entity\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.preset",
+      "entity_key": "doc.preset",
+      "name_cn": "预设（文档态）",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 20,
+      "description": "以文档形态保存的预设",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"preset\"}",
+      "relations": "[\"refs->preset_registry\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.review",
+      "entity_key": "doc.review",
+      "name_cn": "评审",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 21,
+      "description": "对产物/方案的评审意见",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"review\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.spec",
+      "entity_key": "doc.spec",
+      "name_cn": "规格/规范",
+      "l1_category": "内容",
+      "l2_category": "规范",
+      "parent_key": null,
+      "sort_order": 22,
+      "description": "接口/流程/数据规格说明",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"spec\"}",
+      "relations": "[\"governed-by\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.redline",
+      "entity_key": "doc.redline",
+      "name_cn": "红线",
+      "l1_category": "内容",
+      "l2_category": "规范",
+      "parent_key": null,
+      "sort_order": 23,
+      "description": "不可逾越的硬边界（priority=100）",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"redline\"}",
+      "relations": "[\"governed-by\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.doc",
+      "entity_key": "doc.doc",
+      "name_cn": "通用文档",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 24,
+      "description": "未归类的通用文档",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"doc\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.idea",
+      "entity_key": "doc.idea",
+      "name_cn": "想法（文档态）",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 25,
+      "description": "以文档形态记录的想法",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"idea\"}",
+      "relations": "[\"refs->idea\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.fact",
+      "entity_key": "doc.fact",
+      "name_cn": "事实（文档态）",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 26,
+      "description": "以文档形态记录的事实",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"fact\"}",
+      "relations": "[\"refs->extract.fact\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.plan",
+      "entity_key": "doc.plan",
+      "name_cn": "计划",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 27,
+      "description": "计划/排期文档",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"plan\"}",
+      "relations": "[\"plan\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.accept",
+      "entity_key": "doc.accept",
+      "name_cn": "验收",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 28,
+      "description": "验收记录/结论",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"accept\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.flow",
+      "entity_key": "doc.flow",
+      "name_cn": "流程（文档态）",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 29,
+      "description": "流程说明文档",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"flow\"}",
+      "relations": "[\"refs->flow_process\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.ctx-health",
+      "entity_key": "doc.ctx-health",
+      "name_cn": "上下文健康",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 30,
+      "description": "上下文/会话健康度检查记录",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"ctx-health\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "定期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.lesson",
+      "entity_key": "doc.lesson",
+      "name_cn": "经验教训",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 31,
+      "description": "踩坑与经验沉淀",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"lesson\"}",
+      "relations": "[\"derives\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.data",
+      "entity_key": "doc.data",
+      "name_cn": "数据",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 32,
+      "description": "数据说明/数据快照文档",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"data\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.handover",
+      "entity_key": "doc.handover",
+      "name_cn": "交接",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 33,
+      "description": "交接说明文档",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"handover\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "doc.design",
+      "entity_key": "doc.design",
+      "name_cn": "设计",
+      "l1_category": "内容",
+      "l2_category": "文档",
+      "parent_key": null,
+      "sort_order": 34,
+      "description": "设计说明/方案文档",
+      "primary_table": "mem.doc",
+      "primary_key_col": "path",
+      "lifecycle_cols": "{\"kind\": \"design\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "extract.fact",
+      "entity_key": "extract.fact",
+      "name_cn": "事实",
+      "l1_category": "知识资产",
+      "l2_category": "提炼",
+      "parent_key": "doc.fact",
+      "sort_order": 10,
+      "description": "原子、稳定、可修正的陈述句（语义记忆）",
+      "primary_table": "mem.extract",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"kind\": \"fact\", \"state\": \"extracted/…\", \"confidence\": \"0-1\"}",
+      "relations": "[\"source_refs->conv_message/queue_item\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "extract.decision",
+      "entity_key": "extract.decision",
+      "name_cn": "决策（提炼）",
+      "l1_category": "知识资产",
+      "l2_category": "提炼",
+      "parent_key": "doc.decision",
+      "sort_order": 11,
+      "description": "从轨迹提炼的决策结论",
+      "primary_table": "mem.extract",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"kind\": \"decision\", \"state\": \"extracted/…\"}",
+      "relations": "[\"source_refs\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "extract.summary",
+      "entity_key": "extract.summary",
+      "name_cn": "摘要",
+      "l1_category": "知识资产",
+      "l2_category": "提炼",
+      "parent_key": null,
+      "sort_order": 12,
+      "description": "对长内容的压缩摘要",
+      "primary_table": "mem.extract",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"kind\": \"summary\", \"state\": \"extracted/…\"}",
+      "relations": "[\"derives\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "skill",
+      "entity_key": "skill",
+      "name_cn": "技能",
+      "l1_category": "知识资产",
+      "l2_category": "程序",
+      "parent_key": null,
+      "sort_order": 20,
+      "description": "经验证的工作方法（触发条件+步骤+证据）",
+      "primary_table": "mem.skill",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"enabled\": \"bool\", \"version\": \"int\"}",
+      "relations": "[\"skill_hit\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "idea",
+      "entity_key": "idea",
+      "name_cn": "想法",
+      "l1_category": "知识资产",
+      "l2_category": "创意",
+      "parent_key": null,
+      "sort_order": 21,
+      "description": "待论证的想法及其拆解步骤",
+      "primary_table": "mem.idea",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"open/…\", \"decision\": \"go/hold/…\"}",
+      "relations": "[\"idea_step\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "idea_step",
+      "entity_key": "idea_step",
+      "name_cn": "想法步骤",
+      "l1_category": "知识资产",
+      "l2_category": "创意",
+      "parent_key": "idea",
+      "sort_order": 22,
+      "description": "想法的拆解步骤/行动项",
+      "primary_table": "mem.idea_step",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs->idea\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "prompt_library",
+      "entity_key": "prompt_library",
+      "name_cn": "提示词",
+      "l1_category": "知识资产",
+      "l2_category": "提示词",
+      "parent_key": null,
+      "sort_order": 30,
+      "description": "可用提示词条目",
+      "primary_table": "mem.prompt_library",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"enabled\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "prompt_template",
+      "entity_key": "prompt_template",
+      "name_cn": "提示词模板",
+      "l1_category": "知识资产",
+      "l2_category": "提示词",
+      "parent_key": null,
+      "sort_order": 31,
+      "description": "带版本的提示词模板（key+version 唯一）",
+      "primary_table": "mem.prompt_template",
+      "primary_key_col": "key,version",
+      "lifecycle_cols": "{\"version\": \"int\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "preset_registry",
+      "entity_key": "preset_registry",
+      "name_cn": "预设注册",
+      "l1_category": "知识资产",
+      "l2_category": "预设",
+      "parent_key": null,
+      "sort_order": 32,
+      "description": "预设目录（key 唯一，指向 ref）",
+      "primary_table": "mem.preset_registry",
+      "primary_key_col": "key",
+      "lifecycle_cols": "{\"kind\": \"…\", \"enabled\": \"bool\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "graph_node",
+      "entity_key": "graph_node",
+      "name_cn": "图谱节点",
+      "l1_category": "知识资产",
+      "l2_category": "图谱",
+      "parent_key": null,
+      "sort_order": 40,
+      "description": "图谱中的实体节点",
+      "primary_table": "mem.graph_node",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"valid_at\": \"…\", \"invalid_at\": \"…\"}",
+      "relations": "[\"graph_edge\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "graph_edge",
+      "entity_key": "graph_edge",
+      "name_cn": "图谱边",
+      "l1_category": "知识资产",
+      "l2_category": "图谱",
+      "parent_key": null,
+      "sort_order": 41,
+      "description": "图谱中带类型/双时间轴的关系",
+      "primary_table": "mem.graph_edge",
+      "primary_key_col": "src,dst,relation",
+      "lifecycle_cols": "{\"relation\": \"12 种词表\", \"valid_at\": \"…\"}",
+      "relations": "[\"graph_node\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "entity",
+      "entity_key": "entity",
+      "name_cn": "实体实例",
+      "l1_category": "知识资产",
+      "l2_category": "图谱",
+      "parent_key": null,
+      "sort_order": 42,
+      "description": "图谱实体实例（人/项目/组织/概念）",
+      "primary_table": "mem.entity",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"edge\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "edge",
+      "entity_key": "edge",
+      "name_cn": "关系实例",
+      "l1_category": "知识资产",
+      "l2_category": "图谱",
+      "parent_key": null,
+      "sort_order": 43,
+      "description": "实体间关系（topic/refs/derives…）",
+      "primary_table": "mem.edge",
+      "primary_key_col": "src,dst,relation",
+      "lifecycle_cols": "{\"relation\": \"12 种词表\"}",
+      "relations": "[\"entity\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "source_item",
+      "entity_key": "source_item",
+      "name_cn": "源条目",
+      "l1_category": "知识资产",
+      "l2_category": "来源",
+      "parent_key": null,
+      "sort_order": 44,
+      "description": "待提炼的外部内容源条目",
+      "primary_table": "mem.source_item",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"state\": \"…\", \"purge_after\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "按 purge_after",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "conv",
+      "entity_key": "conv",
+      "name_cn": "会话",
+      "l1_category": "身份",
+      "l2_category": "会话",
+      "parent_key": null,
+      "sort_order": 10,
+      "description": "一次会话（项目/模型/时间）",
+      "primary_table": "mem.conv",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"message_count\": \"…\"}",
+      "relations": "[\"conv_message\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "conv_message",
+      "entity_key": "conv_message",
+      "name_cn": "会话消息",
+      "l1_category": "身份",
+      "l2_category": "会话",
+      "parent_key": "conv",
+      "sort_order": 11,
+      "description": "会话中的单条消息（含角色/顺序）",
+      "primary_table": "mem.conv_message",
+      "primary_key_col": "omni_id",
+      "lifecycle_cols": "{\"role\": \"…\", \"seq\": \"…\"}",
+      "relations": "[\"refs->conv\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "app_user",
+      "entity_key": "app_user",
+      "name_cn": "应用用户",
+      "l1_category": "身份",
+      "l2_category": "账号",
+      "parent_key": null,
+      "sort_order": 12,
+      "description": "本站用户账号",
+      "primary_table": "mem.app_user",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "ai_roster",
+      "entity_key": "ai_roster",
+      "name_cn": "AI 名册",
+      "l1_category": "身份",
+      "l2_category": "账号",
+      "parent_key": null,
+      "sort_order": 13,
+      "description": "参与协作的 AI 身份与能力登记",
+      "primary_table": "mem.ai_roster",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "fly_ctx_turn",
+      "entity_key": "fly_ctx_turn",
+      "name_cn": "会话轮次",
+      "l1_category": "身份",
+      "l2_category": "会话",
+      "parent_key": null,
+      "sort_order": 14,
+      "description": "单轮对话的上下文快照（工作记忆）",
+      "primary_table": "mem.fly_ctx_turn",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs->conv\"]",
+      "is_source_of_truth": false,
+      "retention": "会话内",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "collab_task.task",
+      "entity_key": "collab_task.task",
+      "name_cn": "任务",
+      "l1_category": "协作",
+      "l2_category": "协作任务",
+      "parent_key": null,
+      "sort_order": 10,
+      "description": "多 AI 协作任务卡（含 requirement/岗位/验收）",
+      "primary_table": "mem.collab_task",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"state\": \"7 态：pending/claimed/running/dispatched/done/cancelled/escalated\", \"capability\": \"post:*/capability=code\"}",
+      "relations": "[\"task_event/task_run_log\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "collab_task.group",
+      "entity_key": "collab_task.group",
+      "name_cn": "任务组",
+      "l1_category": "协作",
+      "l2_category": "协作任务",
+      "parent_key": null,
+      "sort_order": 11,
+      "description": "任务分组/批次",
+      "primary_table": "mem.collab_task",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"kind\": \"group\", \"state\": \"同上\"}",
+      "relations": "[\"collab_task.task\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "collab_event",
+      "entity_key": "collab_event",
+      "name_cn": "协作事件",
+      "l1_category": "协作",
+      "l2_category": "协作任务",
+      "parent_key": null,
+      "sort_order": 12,
+      "description": "协作过程中的事件（claim/progress/finish…）",
+      "primary_table": "mem.collab_event",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"type\": \"claim/progress/finish\"}",
+      "relations": "[\"refs->collab_task\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "task_event",
+      "entity_key": "task_event",
+      "name_cn": "任务事件",
+      "l1_category": "协作",
+      "l2_category": "执行",
+      "parent_key": null,
+      "sort_order": 13,
+      "description": "任务执行事件",
+      "primary_table": "mem.task_event",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"type\": \"…\"}",
+      "relations": "[\"refs->task\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "task_run_log",
+      "entity_key": "task_run_log",
+      "name_cn": "任务运行日志",
+      "l1_category": "协作",
+      "l2_category": "执行",
+      "parent_key": null,
+      "sort_order": 14,
+      "description": "任务/卡片的运行日志",
+      "primary_table": "mem.task_run_log",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"event\": \"claim/progress/finish\"}",
+      "relations": "[\"refs->collab_task\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "task",
+      "entity_key": "task",
+      "name_cn": "定时任务",
+      "l1_category": "协作",
+      "l2_category": "执行",
+      "parent_key": null,
+      "sort_order": 15,
+      "description": "定时/周期任务定义",
+      "primary_table": "mem.task",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"schedule_type\": \"5 种：windows/daily/cron/interval/recurring\", \"status\": \"…\"}",
+      "relations": "[\"task_event\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "task_board",
+      "entity_key": "task_board",
+      "name_cn": "任务看板",
+      "l1_category": "协作",
+      "l2_category": "执行",
+      "parent_key": null,
+      "sort_order": 16,
+      "description": "任务看板视图/聚合",
+      "primary_table": "mem.task_board",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs->task\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "todo",
+      "entity_key": "todo",
+      "name_cn": "待办",
+      "l1_category": "协作",
+      "l2_category": "待办",
+      "parent_key": null,
+      "sort_order": 17,
+      "description": "用户待办项",
+      "primary_table": "mem.todo",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\", \"priority\": \"…\", \"due_at\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "queue_item",
+      "entity_key": "queue_item",
+      "name_cn": "队列项",
+      "l1_category": "协作",
+      "l2_category": "待办",
+      "parent_key": null,
+      "sort_order": 18,
+      "description": "待处理工作队列（source_type: conversation/cms_book_chapters/cms_resource）",
+      "primary_table": "mem.queue_item",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\", \"source_type\": \"3 种\", \"priority\": \"…\"}",
+      "relations": "[\"refs->conv/source_item\"]",
+      "is_source_of_truth": true,
+      "retention": "处理后归档",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "org_post",
+      "entity_key": "org_post",
+      "name_cn": "岗位",
+      "l1_category": "协作",
+      "l2_category": "岗位",
+      "parent_key": null,
+      "sort_order": 19,
+      "description": "组织岗位定义（职责/规则引用）",
+      "primary_table": "mem.org_post",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"enabled\": \"…\", \"role\": \"…\"}",
+      "relations": "[\"org_post_holder\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "org_post_holder",
+      "entity_key": "org_post_holder",
+      "name_cn": "岗位任职",
+      "l1_category": "协作",
+      "l2_category": "岗位",
+      "parent_key": "org_post",
+      "sort_order": 20,
+      "description": "谁担任哪个岗位",
+      "primary_table": "mem.org_post_holder",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"enabled\": \"…\"}",
+      "relations": "[\"refs->org_post/app_user\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "post",
+      "entity_key": "post",
+      "name_cn": "岗位（旧）",
+      "l1_category": "协作",
+      "l2_category": "岗位",
+      "parent_key": null,
+      "sort_order": 21,
+      "description": "岗位定义（旧表，已被 org_post 取代）",
+      "primary_table": "mem.post",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"enabled\": \"…\", \"migrated_from\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "归档",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "allow_deny_rule",
+      "entity_key": "allow_deny_rule",
+      "name_cn": "允许/拒绝规则",
+      "l1_category": "治理权限",
+      "l2_category": "规则",
+      "parent_key": null,
+      "sort_order": 10,
+      "description": "访问控制的允许/拒绝规则",
+      "primary_table": "mem.allow_deny_rule",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "content_policy",
+      "entity_key": "content_policy",
+      "name_cn": "内容策略",
+      "l1_category": "治理权限",
+      "l2_category": "规则",
+      "parent_key": null,
+      "sort_order": 11,
+      "description": "按内容类型的策略（content_type+content_id 唯一）",
+      "primary_table": "mem.content_policy",
+      "primary_key_col": "content_type,content_id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "content_grant",
+      "entity_key": "content_grant",
+      "name_cn": "内容授权",
+      "l1_category": "治理权限",
+      "l2_category": "授权",
+      "parent_key": null,
+      "sort_order": 12,
+      "description": "对特定内容的授权（user+content 唯一）",
+      "primary_table": "mem.content_grant",
+      "primary_key_col": "user_id,content_type,content_id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs->content_policy\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "api_key",
+      "entity_key": "api_key",
+      "name_cn": "API 密钥",
+      "l1_category": "治理权限",
+      "l2_category": "授权",
+      "parent_key": null,
+      "sort_order": 13,
+      "description": "外部调用密钥（key_hash 唯一，明文不落库）",
+      "primary_table": "mem.api_key",
+      "primary_key_col": "key_hash",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "subscription",
+      "entity_key": "subscription",
+      "name_cn": "订阅",
+      "l1_category": "治理权限",
+      "l2_category": "权益",
+      "parent_key": null,
+      "sort_order": 14,
+      "description": "用户订阅状态",
+      "primary_table": "mem.subscription",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs->app_user\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "plan_entitlement",
+      "entity_key": "plan_entitlement",
+      "name_cn": "套餐权益",
+      "l1_category": "治理权限",
+      "l2_category": "权益",
+      "parent_key": null,
+      "sort_order": 15,
+      "description": "套餐能力配额（plan+capability 唯一）",
+      "primary_table": "mem.plan_entitlement",
+      "primary_key_col": "plan,capability",
+      "lifecycle_cols": "{\"quota\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "ledger",
+      "entity_key": "ledger",
+      "name_cn": "台账",
+      "l1_category": "治理权限",
+      "l2_category": "账务",
+      "parent_key": null,
+      "sort_order": 16,
+      "description": "积分/现金台账",
+      "primary_table": "mem.ledger",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"balance\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "lifecycle",
+      "entity_key": "lifecycle",
+      "name_cn": "生命周期",
+      "l1_category": "治理权限",
+      "l2_category": "状态",
+      "parent_key": null,
+      "sort_order": 17,
+      "description": "对象生命周期登记（source_item_id 唯一）",
+      "primary_table": "mem.lifecycle",
+      "primary_key_col": "source_item_id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "audit",
+      "entity_key": "audit",
+      "name_cn": "审计",
+      "l1_category": "证据审计",
+      "l2_category": "审计",
+      "parent_key": null,
+      "sort_order": 10,
+      "description": "操作/判定审计记录",
+      "primary_table": "mem.audit",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"verdict\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "tombstone",
+      "entity_key": "tombstone",
+      "name_cn": "墓碑",
+      "l1_category": "证据审计",
+      "l2_category": "删除留痕",
+      "parent_key": null,
+      "sort_order": 11,
+      "description": "删除内容的留痕（who/when/why/superseded_by，不含正文）",
+      "primary_table": "mem.tombstone",
+      "primary_key_col": "content_hash",
+      "lifecycle_cols": "{\"purged_at\": \"when\", \"note\": \"why\", \"external_id\": \"superseded_by\"}",
+      "relations": "[\"supersede\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "supersede",
+      "entity_key": "supersede",
+      "name_cn": "接替",
+      "l1_category": "证据审计",
+      "l2_category": "删除留痕",
+      "parent_key": null,
+      "sort_order": 12,
+      "description": "旧实体被新实体接替（superseded_id -> by_id）",
+      "primary_table": "mem.supersede",
+      "primary_key_col": "superseded_id",
+      "lifecycle_cols": "{\"reason\": \"why\", \"actor\": \"who\", \"ts\": \"when\"}",
+      "relations": "[\"tombstone\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "gate_log",
+      "entity_key": "gate_log",
+      "name_cn": "门控日志",
+      "l1_category": "证据审计",
+      "l2_category": "门控",
+      "parent_key": null,
+      "sort_order": 13,
+      "description": "记忆门控/召回决策日志",
+      "primary_table": "mem.gate_log",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"ok\": \"bool\", \"stage_ms\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "有界",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "ctx_trace",
+      "entity_key": "ctx_trace",
+      "name_cn": "上下文轨迹",
+      "l1_category": "证据审计",
+      "l2_category": "轨迹",
+      "parent_key": null,
+      "sort_order": 14,
+      "description": "上下文构建轨迹",
+      "primary_table": "mem.ctx_trace",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "有界",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "live_event",
+      "entity_key": "live_event",
+      "name_cn": "实时事件",
+      "l1_category": "证据审计",
+      "l2_category": "事件",
+      "parent_key": null,
+      "sort_order": 15,
+      "description": "进行中的实时事件",
+      "primary_table": "mem.live_event",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"live_event_archive\"]",
+      "is_source_of_truth": false,
+      "retention": "归档",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "live_event_archive",
+      "entity_key": "live_event_archive",
+      "name_cn": "事件归档",
+      "l1_category": "证据审计",
+      "l2_category": "事件",
+      "parent_key": null,
+      "sort_order": 16,
+      "description": "实时事件归档",
+      "primary_table": "mem.live_event_archive",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "_snapshot_meta",
+      "entity_key": "_snapshot_meta",
+      "name_cn": "快照元数据",
+      "l1_category": "证据审计",
+      "l2_category": "快照",
+      "parent_key": null,
+      "sort_order": 17,
+      "description": "一致性快照元信息（snapshot_id 唯一）",
+      "primary_table": "mem._snapshot_meta",
+      "primary_key_col": "snapshot_id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "item_state",
+      "entity_key": "item_state",
+      "name_cn": "事项状态",
+      "l1_category": "证据审计",
+      "l2_category": "状态",
+      "parent_key": null,
+      "sort_order": 18,
+      "description": "事项/对象状态（subject_type+subject_id 唯一）",
+      "primary_table": "mem.item_state",
+      "primary_key_col": "subject_type,subject_id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"item_state_boundary_guard\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "item_state_boundary_guard",
+      "entity_key": "item_state_boundary_guard",
+      "name_cn": "状态边界守卫",
+      "l1_category": "证据审计",
+      "l2_category": "状态",
+      "parent_key": null,
+      "sort_order": 19,
+      "description": "状态写入的边界校验规则",
+      "primary_table": "mem.item_state_boundary_guard",
+      "primary_key_col": "subject_type",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs->item_state\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "sync_state",
+      "entity_key": "sync_state",
+      "name_cn": "同步状态",
+      "l1_category": "证据审计",
+      "l2_category": "同步",
+      "parent_key": null,
+      "sort_order": 20,
+      "description": "数据同步位点（name 唯一）",
+      "primary_table": "mem.sync_state",
+      "primary_key_col": "name",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "hindsight_trace",
+      "entity_key": "hindsight_trace",
+      "name_cn": "后见之明轨迹",
+      "l1_category": "证据审计",
+      "l2_category": "轨迹",
+      "parent_key": null,
+      "sort_order": 21,
+      "description": "事后回溯轨迹",
+      "primary_table": "mem.hindsight_trace",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "有界",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "sys_message",
+      "entity_key": "sys_message",
+      "name_cn": "系统消息",
+      "l1_category": "证据审计",
+      "l2_category": "消息",
+      "parent_key": null,
+      "sort_order": 22,
+      "description": "系统级提示/通知",
+      "primary_table": "mem.sys_message",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "有界",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "queue_alert",
+      "entity_key": "queue_alert",
+      "name_cn": "队列告警",
+      "l1_category": "证据审计",
+      "l2_category": "告警",
+      "parent_key": null,
+      "sort_order": 23,
+      "description": "队列异常告警",
+      "primary_table": "mem.queue_alert",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs->queue_item\"]",
+      "is_source_of_truth": false,
+      "retention": "有界",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "quiz_bank",
+      "entity_key": "quiz_bank",
+      "name_cn": "考卷题库",
+      "l1_category": "评测",
+      "l2_category": "考卷",
+      "parent_key": null,
+      "sort_order": 10,
+      "description": "考卷题目库（qtype: judge/short）",
+      "primary_table": "mem.quiz_bank",
+      "primary_key_col": "qid",
+      "lifecycle_cols": "{\"qtype\": \"judge/short\", \"status\": \"…\"}",
+      "relations": "[\"quiz_daily\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "quiz_daily",
+      "entity_key": "quiz_daily",
+      "name_cn": "每日考卷",
+      "l1_category": "评测",
+      "l2_category": "考卷",
+      "parent_key": null,
+      "sort_order": 11,
+      "description": "每日生成的考卷实例",
+      "primary_table": "mem.quiz_daily",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\", \"score\": \"…\"}",
+      "relations": "[\"refs->quiz_bank\"]",
+      "is_source_of_truth": false,
+      "retention": "有界",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "test_report",
+      "entity_key": "test_report",
+      "name_cn": "测试报告",
+      "l1_category": "评测",
+      "l2_category": "评测",
+      "parent_key": null,
+      "sort_order": 12,
+      "description": "回归/自测报告",
+      "primary_table": "mem.test_report",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\", \"result\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "race_metric",
+      "entity_key": "race_metric",
+      "name_cn": "竞比指标",
+      "l1_category": "评测",
+      "l2_category": "评测",
+      "parent_key": null,
+      "sort_order": 13,
+      "description": "方案/模型竞比指标",
+      "primary_table": "mem.race_metric",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"metric\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "skill_hit",
+      "entity_key": "skill_hit",
+      "name_cn": "技能命中",
+      "l1_category": "评测",
+      "l2_category": "评测",
+      "parent_key": null,
+      "sort_order": 14,
+      "description": "技能被召回/命中记录",
+      "primary_table": "mem.skill_hit",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs->skill\"]",
+      "is_source_of_truth": false,
+      "retention": "有界",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "token_daily",
+      "entity_key": "token_daily",
+      "name_cn": "每日令牌",
+      "l1_category": "评测",
+      "l2_category": "用量",
+      "parent_key": null,
+      "sort_order": 15,
+      "description": "每日 token 用量",
+      "primary_table": "mem.token_daily",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"usage_counter\"]",
+      "is_source_of_truth": false,
+      "retention": "有界",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "usage_counter",
+      "entity_key": "usage_counter",
+      "name_cn": "用量计数",
+      "l1_category": "评测",
+      "l2_category": "用量",
+      "parent_key": null,
+      "sort_order": 16,
+      "description": "按用户/指标/周期的用量计数",
+      "primary_table": "mem.usage_counter",
+      "primary_key_col": "user_id,metric,period",
+      "lifecycle_cols": "{\"count\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "llm_vendor",
+      "entity_key": "llm_vendor",
+      "name_cn": "模型厂商",
+      "l1_category": "运营",
+      "l2_category": "模型",
+      "parent_key": null,
+      "sort_order": 10,
+      "description": "大模型厂商登记",
+      "primary_table": "mem.llm_vendor",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"llm_model\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "llm_model",
+      "entity_key": "llm_model",
+      "name_cn": "模型",
+      "l1_category": "运营",
+      "l2_category": "模型",
+      "parent_key": null,
+      "sort_order": 11,
+      "description": "具体模型及能力登记",
+      "primary_table": "mem.llm_model",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs->llm_vendor\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "ask",
+      "entity_key": "ask",
+      "name_cn": "提问",
+      "l1_category": "运营",
+      "l2_category": "交互",
+      "parent_key": null,
+      "sort_order": 12,
+      "description": "用户提问/咨询记录",
+      "primary_table": "mem.ask",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs\"]",
+      "is_source_of_truth": false,
+      "retention": "有界",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "flow_process",
+      "entity_key": "flow_process",
+      "name_cn": "流程定义",
+      "l1_category": "运营",
+      "l2_category": "流程",
+      "parent_key": null,
+      "sort_order": 13,
+      "description": "流程（编排）定义",
+      "primary_table": "mem.flow_process",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"flow_node/flow_edge\"]",
+      "is_source_of_truth": true,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "flow_node",
+      "entity_key": "flow_node",
+      "name_cn": "流程节点",
+      "l1_category": "运营",
+      "l2_category": "流程",
+      "parent_key": "flow_process",
+      "sort_order": 14,
+      "description": "流程中的节点",
+      "primary_table": "mem.flow_node",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"flow_edge\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    },
+    {
+      "id": "flow_edge",
+      "entity_key": "flow_edge",
+      "name_cn": "流程边",
+      "l1_category": "运营",
+      "l2_category": "流程",
+      "parent_key": "flow_process",
+      "sort_order": 15,
+      "description": "流程节点之间的连线",
+      "primary_table": "mem.flow_edge",
+      "primary_key_col": "id",
+      "lifecycle_cols": "{\"status\": \"…\"}",
+      "relations": "[\"refs->flow_node\"]",
+      "is_source_of_truth": false,
+      "retention": "长期",
+      "owner_user": "owner",
+      "status": "active"
+    }
+  ]
+}
