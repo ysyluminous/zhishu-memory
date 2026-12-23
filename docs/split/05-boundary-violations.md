@@ -8,12 +8,12 @@
 
 ## 计数
 
-- 违例总数：**7 条边（8 处 import），涉及 6 个 work 模块**（top 20 = 全量 7 条）
+- 违例总数：**8 条边（10 处 import），涉及 7 个 work 模块**（top 20 = 全量 8 条）
 - 主方向：work 工作流直接 import core 私有实现（`service`、`issues`、`sessions`、`observation`、`vector_queue`）
 - 已放行的公共入口：`app.memory_contract`（SPI 契约/registry/providers；当前无存量 work 模块 import 它，属目标入口）
 - 口径补记：扫描同时识别 `from app import x` 形式（`app/nightly_runner.py:33` 即此形式；初次扫描漏计，已修正 `scripts/scan_boundary_map.py` 并重生成边界地图，import 边 235 → 241）
 
-## 违例清单（按出现次数/行号，全量 7 条）
+## 违例清单（按出现次数/行号，全量 8 条）
 
 | # | work 模块 | → core 私有模块 | 位置（行/方式） | 建议改法 |
 |---:|---|---|---|---|
@@ -24,6 +24,7 @@
 | 5 | `app.pipeline_api` | `app.vector_queue` | `app/pipeline_api.py:32`(top)，1 处 | 向量队列文件协议若属共享基础设施可下沉 shared（如 `vector_queue_io`），调度侧经契约/HTTP 触发，不直接 import core 模块 |
 | 6 | `app.task_board` | `app.service` | `app/task_board.py:46`(top)，1 处（`from .service import _conn`） | `_conn` 是 core 私有 DB 连接助手：上提为 shared `db.py`（或经 `memory_contract` 暴露连接工厂），task_board 不直接碰 service 私有符号 |
 | 7 | `app.team_engine` | `app.service` | `app/team_engine.py:812`(lazy)，1 处（`service.doc_get`） | 团队引擎取文档正文改走 `memory_contract`（Provider `doc_get`/search 命中）或 core REST |
+| 8 | `app.compat` | `app.rules` | `app/compat.py:188`(lazy)、`:247`(lazy)，共 2 处 | 兼容页规则摘要改经 core REST（`/console/api/rules` 或 rules 门面下沉 shared）；规则层属 core 私有实现 |
 
 ## 修复优先级建议（后续卡，不在本卡执行）
 
@@ -37,4 +38,4 @@
 ## 与 03（core → work）检查的关系
 
 - `scripts/check_core_imports.py` 查反方向（core 私有 import work），同样只登记存量白名单（新增 0 / 存量 7 处）。
-- 两个方向的基线合计：work→core 7 条边（8 处）；core→work 6 对（7 处）。拆分推进时按“新增=0、存量逐卡消化”执行。
+- 两个方向的基线合计：work→core 8 条边（10 处）；core→work 6 对（7 处）。拆分推进时按“新增=0、存量逐卡消化”执行。

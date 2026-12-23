@@ -37,6 +37,8 @@ BASELINE_WORK_CORE_VIOLATIONS: dict[tuple[str, str], str] = {
         "task_board.py:46 顶层 from .service import _conn（复用私有连接）",
     ("app.team_engine", "app.service"):
         "team_engine.py:812 惰性 import service（service.doc_get）",
+    ("app.compat", "app.rules"):
+        "compat.py:188/247 惰性 import rules（兼容页按 scope/applies_to 出规则摘要）",
 }
 
 
@@ -133,10 +135,10 @@ def test_violation_counts_match_documented_report():
     violations = scan_work_to_core()
     pairs = Counter((v["from"], v["to"]) for v in violations)
     files = {v["from"] for v in violations}
-    assert len(pairs) == 7 and len(violations) == 8 and len(files) == 6
+    assert len(pairs) == 8 and len(violations) == 10 and len(files) == 7
     assert VIOLATIONS_DOC.exists(), "缺少 docs/split/05-boundary-violations.md"
     doc = VIOLATIONS_DOC.read_text(encoding="utf-8")
-    assert "7 条边" in doc and "8 处" in doc and "6 个 work 模块" in doc
+    assert "8 条边" in doc and "10 处" in doc and "7 个 work 模块" in doc
     for src, dst in pairs:
         assert f"`{src}`" in doc and f"`{dst}`" in doc, f"文档漏登记：{src} -> {dst}"
 
