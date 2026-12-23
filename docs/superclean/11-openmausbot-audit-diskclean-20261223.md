@@ -55,3 +55,11 @@
 
 - `http://localhost:41000` 当前未监听（仅 41012 在跑）；改查线上 CMS 库 `cms.cms_soft`：原先无 LightC 条目。
 - 已新增：id `lc01`，标题 `LightC：轻量高性能 C 盘清理工具`，平台 windows，分类 系统工具，仓库 `https://github.com/Chunyu33/light-c`，官网 `https://www.lightc.app/`，Rust / 5338 stars / latest v2.20.1，描述与正文已写入；DB 回读确认。因本地 41000 未启动，未在页面视觉验收。
+
+## 五、清理规则登记与最终清理（2026-12-23 追加）
+
+- winTool 垃圾清理规则库：`diskclean.rs` 新增 `KNOWN_APP_RULES`（openmausbot：别名 `.openmausbot` / `.openmausbot-companion` / `openmausbot-updater` / `openmausbot-https`、标记 `messages.db/runtime.db/bots.json/workspaces/native`、注册表 `HKCU\Software\Classes\openmausbot`、说明已确认卸载并归档 mem），命中加权 +0.05 并在页面「垃圾清理规则库」展示；新增命令 `diskclean_rules`；commit `578feeb`。
+- AI 兼容规则（mem.rule，自动批准）：`cloud/owner/20261223-96b9c73f.md` 标题「OpenMausBot 已卸载清理与历史数据检索规则（2026-12-23）」priority=80 pinned=false approved=true applies_to={}；说明会话只在 `mem.conv_message_all(source=mausbot)`、文档只在 `mem.doc tool/openmausbot/...` 查询，禁止再采集/重复导入；若残留再现用 winTool 磁盘清理高置信提示并备份后清理。
+- 删除前补充入库：backup README.md/threads.csv、decisions 117 条（备份与 handover 原件各一份）、delta runtime assignments/inbox 分块 JSON、交接 mausbot 文档；`tool/openmausbot/%` 合计 576 篇 / 4,275,152 字符。
+- 随后删除：`.openmausbot`、`.openmausbot-companion`、AppData Local `openmausbot-updater`、AppData Roaming `openmausbot`、ProgramData `openmausbot-https`、注册表 `HKCU\Software\Classes\openmausbot`，以及 `ai-native-private` 下 `backups/openmausbot-20261126`、`openmausbot-20261126.zip`、`openmausbot-20261223-delta`、`交接/mausbot`、`交接/mausbot-原件`、`交接/mausbot-全量交接要求.md`。
+- 说明：未进 mem 的原始非文本流水（native/events/attachments/task-workspaces/checkpoints/tool-activity/memory-journal/duckdb）随备份按账号主确认一并删除；对话正文与 576 篇可检索文档仍在 mem。
