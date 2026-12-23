@@ -31,32 +31,84 @@ from . import issues as _issues
 from . import visibility as _visibility
 # 版本管理 B 档（2026-11-29 用户定）：命中项标「是否当前版 / 后面还有更新的」
 from . import doc_version as _doc_version
-from .config import DATA_DIR, DEFAULT_USER, MEM_DSN, REQUIRE_KEY, ZHISHU_DSN
+from .config import DATA_DIR, DEFAULT_USER, MEM_DSN, REQUIRE_KEY, require_key_now, ZHISHU_DSN
 from . import jsonl as _jsonl
 from . import query_clean as _query_clean
 
 
-# ---- 连接池（2026-12-09 P0-C L6） ------------------------------------------
+# ---- 连接池（2026-12-09 P0-C L6；2026-12-10 poolfix t-C） -------------------
 # 病根（审计 L6）：原来 _conn 每次 psycopg.connect，gate 一次建 4 条连接；
 # 并发上来 pg_stat_activity 连接数=请求数。新方案：进程内 ConnectionPool 复用，
-# max_size=8、timeout=3s，启动时建池、进程退出关闭；`with _conn(dsn) as c`
-# 用法不变（借出 → 用 → 归还）。psycopg_pool 缺失或建池失败时回退直连——
-# 池化不许把可用性改坏，回退就是旧行为。
-_POOL_MAX_SIZE = 8
-_POOL_TIMEOUT_S = 3.0
+# 启动时建池、进程退出关闭；`with _conn(dsn) as c` 用法不变（借出 → 用 → 归还）。
+# psycopg_pool 缺失或建池失败时回退直连——池化不许把可用性改坏，回退就是旧行为。
+#
+# 2026-12-10 poolfix（任务 C）：DB failover 时旧连接挂住，max_size=8 / timeout=3s
+# 的池很快被占满，MCP 报 "couldn't get a connection after 3.00 sec"。改法：
+#   ① 池参数 env 化（默认 16 / 10s，比原来宽一档，failover 期间多撑一会儿）；
+#   ② check_connection + max_lifetime=1800：借出前校验活性、连接活不过 30 分钟，
+#      failover 后的旧连接不再被复用；
+#   ③ _conn 获取超时重试 1 次（间隔 0.5s）：failover 窗口内短暂等不到连接不再直接报错。
+try:  # psycopg_pool 缺失时 _PoolTimeout=None，重试分支自动关闭
+    from psycopg_pool import PoolTimeout as _PoolTimeout  # noqa: E402
+except ImportError:
+    _PoolTimeout = None
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = (os.getenv(name) or "").strip()
+    try:
+        v = int(raw)
+    except ValueError:
+        return default
+    return v if v > 0 else default
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = (os.getenv(name) or "").strip()
+    try:
+        v = float(raw)
+    except ValueError:
+        return default
+    return v if v > 0 else default
+
+
+_POOL_MAX_SIZE = _env_int("MEM_POOL_MAX_SIZE", 16)
+_POOL_TIMEOUT_S = _env_float("MEM_POOL_TIMEOUT", 10.0)
+_POOL_CHECK = os.getenv("MEM_POOL_CHECK", "1").strip().lower() not in ("0", "false", "no", "off")
+_POOL_GET_RETRIES = 1          # 获取超时后的重试次数（总共试 2 次）
+_POOL_GET_RETRY_DELAY = 0.5    # 重试间隔（秒）
 _POOLS: dict[str, Any] = {}
 _POOLS_LOCK = threading.Lock()
 
 
 def _build_pool(dsn: str):
-    """建池；psycopg_pool 缺失/建池失败返回 None（调用方回退直连）。"""
+    """建池；psycopg_pool 缺失/建池失败返回 None（调用方回退直连）。
+
+    check=check_connection + max_lifetime=1800（2026-12-10 poolfix）：
+    failover 后的旧连接在借出前被校验活性、被 30 分钟寿命换掉，不再占着池子挂死。
+    psycopg_pool 版本不支持这两个参数（TypeError）时降级为不带。
+    """
     try:
         from psycopg_pool import ConnectionPool
     except ImportError:
         return None
+    kwargs = {"min_size": 1, "max_size": _POOL_MAX_SIZE, "timeout": _POOL_TIMEOUT_S}
+    if _POOL_CHECK:
+        try:
+            from psycopg_pool import check_connection
+            kwargs["check"] = check_connection
+        except ImportError:
+            pass
+    kwargs["max_lifetime"] = 1800  # 与 check 无关：failover 后的旧连接活不过 30 分钟
     try:
-        return ConnectionPool(dsn, min_size=1, max_size=_POOL_MAX_SIZE,
-                              timeout=_POOL_TIMEOUT_S)
+        return ConnectionPool(dsn, **kwargs)
+    except TypeError:
+        # 老版本 psycopg_pool 不认 check/max_lifetime：降级不带再试一次
+        slim = {k: v for k, v in kwargs.items() if k not in ("check", "max_lifetime")}
+        try:
+            return ConnectionPool(dsn, **slim)
+        except Exception:
+            return None
     except Exception:
         return None
 
@@ -97,15 +149,68 @@ atexit.register(close_conn_pool)
 
 @contextlib.contextmanager
 def _conn(dsn: str):
-    # 连接池（2026-12-09 P0-C L6）：池化复用（max_size=8、timeout=3s），
-    # with 用法不变：借出 → 用 → 归还。psycopg_pool 缺失/建池失败回退直连。
+    # 连接池（2026-12-09 P0-C L6；2026-12-10 poolfix）：池化复用（env 可调，默认
+    # max_size=16、timeout=10s），with 用法不变：借出 → 用 → 归还。
+    # psycopg_pool 缺失/建池失败回退直连。
+    # 获取超时重试（poolfix）：failover 窗口内池里全是挂住的旧连接时，重试 1 次
+    # （间隔 0.5s）再报错，给 DB 切换留出恢复时间；两次都拿不到才抛 PoolTimeout。
     pool = _get_pool(dsn)
-    if pool is not None:
-        with pool.connection() as c:
-            yield c
-    else:
+    if pool is None:
         with psycopg.connect(dsn, connect_timeout=3) as c:
             yield c
+        return
+    if _PoolTimeout is None:  # 没有 psycopg_pool 就没有 PoolTimeout，不加重试分支
+        with pool.connection() as c:
+            yield c
+        return
+    last_exc: Exception | None = None
+    for attempt in range(1 + _POOL_GET_RETRIES):
+        try:
+            with pool.connection() as c:
+                yield c
+            return
+        except _PoolTimeout as exc:
+            last_exc = exc
+            if attempt < _POOL_GET_RETRIES:
+                time.sleep(_POOL_GET_RETRY_DELAY)
+    assert last_exc is not None
+    raise last_exc
+
+
+# ── c010（2026-12-11）：分段计时（默认关，MEM_SEARCH_TIMING=1 才开）──────────────────
+# 用途：overnight/review/bench_search_parts.py 拆解「粗筛 / doc 精排 / conv 精排 / 重排」
+# 四段耗时。默认关 = 零开销、行为与线上完全一致（开关关闭时连时间戳都不取）；
+# 开启时每条 search 向 app/logs/search-timing.jsonl 追加一行分段耗时，
+# 任何写文件异常都吞掉——计时绝不许把检索拖挂。
+_SEARCH_TIMING = os.environ.get("MEM_SEARCH_TIMING", "0").strip().lower() not in (
+    "0", "false", "no", "off",
+)
+_SEARCH_TIMING_PATH = pathlib.Path(__file__).resolve().parents[1] / "logs" / "search-timing.jsonl"
+
+
+def _timing_flush(stages: dict[str, float], **extra) -> None:
+    """一次 search 的分段耗时 → JSONL 追加一行（仅 MEM_SEARCH_TIMING=1 时生效）。"""
+    if not _SEARCH_TIMING:
+        return
+    try:
+        rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+               **{k: round(v, 1) for k, v in stages.items()}}
+        rec.update(extra)
+        _SEARCH_TIMING_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with _SEARCH_TIMING_PATH.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception:
+        pass  # 计时写不动不影响检索
+
+
+def _stage(timing: dict[str, float] | None, name: str, fn, *args, **kw):
+    """计时包装：timing=None 时零开销直调；否则累计 name 段毫秒（可跨多轮累加）。"""
+    if timing is None:
+        return fn(*args, **kw)
+    t = time.monotonic()
+    out = fn(*args, **kw)
+    timing[name + "_ms"] = timing.get(name + "_ms", 0.0) + (time.monotonic() - t) * 1000.0
+    return out
 
 
 # ---- 鉴权可审计性（2026-11-26 审计副总要求）--------------------------------
