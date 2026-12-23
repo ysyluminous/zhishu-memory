@@ -8,6 +8,10 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     TZ=Asia/Shanghai
+# 构建机访问 pypi.org 不稳（i/o timeout / 部分包抓不到）；固定走清华镜像。
+# 只影响 pip 源，不锁版本——requirements.txt 里仍是 >= 约束。
+ENV PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple \
+    PIP_TRUSTED_HOST=pypi.tuna.tsinghua.edu.cn
 
 WORKDIR /app
 

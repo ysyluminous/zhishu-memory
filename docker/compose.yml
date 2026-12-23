@@ -50,6 +50,8 @@ services:
       pg16:
         condition: service_healthy
     environment:
+      # R4（t-20261217-6e77aa）修正：容器内连库要走 compose 网络服务名，
+      # 原值指向宿主映射 192.168.31.11:31025，密码认证失败导致池超时。
       MEM_DSN: postgresql://postgres:${MEM_PG_PASSWORD}@pg16:5432/mem
       # 宿主业务库（只读用途）；不需要就留空
       ZHISHU_DSN: ${ZHISHU_DSN:-}
