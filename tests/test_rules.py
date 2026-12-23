@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 _TMP = tempfile.mkdtemp(prefix="rules-")
 os.environ["MEM_RULES_PATH"] = str(Path(_TMP) / "rules.jsonl")
+os.environ["MEM_RULES_BACKEND"] = "jsonl"
 
 from app import rules  # noqa: E402
 

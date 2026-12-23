@@ -1069,7 +1069,8 @@ def rule_list(user_id: str, include_all: bool = False) -> dict[str, Any]:
         # 又放回来——它此前直接读 _fold()，绕过了 active() 的 supersede 过滤，是漏点之一。
         voided = _rules.voided_ids()
         rows = [r for r in _rules._fold().values()
-                if r.get("uid") == user_id and r.get("path") not in voided]
+                if r.get("uid") == user_id and r.get("path") not in voided
+                and not r.get("deleted")]
         rows.sort(key=lambda r: (bool(r.get("pinned")), int(r.get("priority") or 0)),
                   reverse=True)
     return {"ok": True, "count": len(rows), "rules": rows, "stats": _rules.stats(user_id)}
@@ -1652,6 +1653,7 @@ def remember(user_id: str, text: str, kind: str = "event", title: str = "", topi
             priority=priority, pinned=pinned, mandatory=is_mandatory,
             project=project, topics=topic_list,
             approved=auto_writeback, source=source, anchor=anchor,
+            review_on=(review_on or None), supersedes=(supersedes or None),
             by="auto" if auto_writeback else "ai",
         )
     if auto_writeback:
