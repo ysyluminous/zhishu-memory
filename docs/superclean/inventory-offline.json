@@ -3,7 +3,7 @@
   "note": "离线盘点：线上 12-04 registry 快照 + 12-23 MCP doc.kind 数字；DB 直连 blocked（旧密码认证失败），行数/实时表集合待 DB 可连后跑 docs/superclean/01-live-queries.sql 确认",
   "sources": {
     "registry_snapshot": {
-      "path": "../../../temp/ai/dsh-zhishu-memory/entity-registry-20261204/backfill.sql",
+      "path": "docs/superclean/snapshots/entity-registry-20261204/backfill.sql",
       "sha256": "b13310cf6abbd01c9b60813d5eebc7c2e237ce76eeec030eda288963a4cd769c",
       "rows": 91
     },
@@ -19,8 +19,8 @@
     "migration_mem_tables_total": 91,
     "migration_mem_tables_after_exempt": 89,
     "exempt_tables": {
-      "doc_version": "文档版本历史（doc 的从表），无独立实体语义，12-04 快照起豁免登记",
-      "_snapshot_meta": "2026-11-29 baseline 快照元数据表，非业务实体",
+      "doc_version": "文档版本历史（mem.doc 的从表），无独立实体语义，12-04 快照起豁免登记",
+      "_snapshot_meta": "2026-11-29 baseline 快照元数据表，非业务实体（registry 里另有同名实体行）",
       "entity_registry": "注册表自身，不登记自己"
     },
     "unregistered_tables": 26,

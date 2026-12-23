@@ -46,8 +46,8 @@ LIVE_DOC_KIND_AS_OF = "2026-12-23 (MCP query, DB direct blocked)"
 # 2026-12-04 registry 快照覆盖 65 张物理表（其中 doc_version 豁免登记）。
 # 豁免/非实体表白名单（脚本校验时跳过；理由写进 docs/superclean/04-consistency.md）。
 EXEMPT_TABLES = {
-    "doc_version": "文档版本历史（doc 的从表），无独立实体语义，12-04 快照起豁免登记",
-    "_snapshot_meta": "2026-11-29 baseline 快照元数据表，非业务实体",
+    "doc_version": "文档版本历史（mem.doc 的从表），无独立实体语义，12-04 快照起豁免登记",
+    "_snapshot_meta": "2026-11-29 baseline 快照元数据表，非业务实体（registry 里另有同名实体行）",
     "entity_registry": "注册表自身，不登记自己",
 }
 
