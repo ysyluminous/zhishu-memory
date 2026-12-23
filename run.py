@@ -30,6 +30,17 @@ else:
         _IDLE = None
 
 app = mcp.http_app(path="/mcp", stateless_http=_STATELESS, session_idle_timeout=_IDLE)
+# 团队房间 WebSocket（P2 / t-20261221-aa2079）：FastMCP custom_route 只支持 HTTP，
+# 故 WS 直接挂 Starlette router；鉴权在 handler 内复用 console_auth 自验。
+from app import team_ws as _team_ws  # noqa: E402
+
+_team_ws.register(app)
+# prod 双副本：写入可能落在另一个副本上，靠 PG NOTIFY 中继补齐（失败只记日志）。
+try:
+    _team_ws.start_listener()
+except Exception:  # noqa: BLE001 —— 中继没起来不许拖垮服务启动
+    logging.getLogger("dsh-zhishu-memory.team_ws").warning(
+        "team ws relay 未启动", exc_info=True)
 # 管理面登录门（2026-11-28 用户定）：一处拦住全部 /console/api/*，
 # 逐条给端点加鉴权迟早漏一条，所以走中间件。/mcp 与 /api/* 仍走各自 api key。
 app.add_middleware(ConsoleAuthMiddleware)
@@ -124,6 +135,17 @@ if __name__ == "__main__":
         logging.getLogger("dsh-zhishu-memory.pipeline").warning(
             "pipeline loop 未启动 error=%s detail=%s",
             type(_pipe_exc).__name__, _pipe_exc)
+    # 团队群聊异步执行器（2026-12-20）：Manager 建卡派单后，dispatched 子卡在
+    # 服务端后台自动跑（带岗位记忆），交付物与解锁/派发回流群聊消息流；
+    # 多副本下靠 collab.claim 条件更新防重。TEAM_WORKER_LOOP=0 可关，默认开。
+    try:
+        from app import team_engine as _team
+
+        _team.start_worker_loop()
+    except Exception as _team_exc:  # noqa: BLE001 —— 执行器没起来不许拖垮服务启动
+        logging.getLogger("dsh-zhishu-memory.team").warning(
+            "team worker loop 未启动 error=%s detail=%s",
+            type(_team_exc).__name__, _team_exc)
     # log_config=None：别让 uvicorn 把 handler 重新指回 stderr，那是黑洞。
     uvicorn.run(
         app, host=HOST, port=PORT, log_config=None, log_level=None,

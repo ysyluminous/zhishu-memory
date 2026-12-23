@@ -11,10 +11,13 @@
 - 不拦：`/mcp`、`/api/*`（AI 连接口，已有 api key 门）、`/embed/*`（41014 兼容入口，走 key）、
   `/healthz`、`/health`（容器健康检查要能跑）、`/console` 与 `/panel/*` 静态壳（里面没有数据）。
 
-两条合法凭据，互不替代：
+合法凭据（互为补充，都不是绕过）：
 1. 浏览器：登录后发签名 cookie（`HttpOnly` + `SameSite=Lax`），12 小时。
    cookie 按 host 走、不带端口，所以在 41013 登录一次，41012 旧控制台同样算登录。
 2. 脚本/AI 工具：`x-review-token`（沿用看板那套 `MEM_REVIEW_TOKEN`）。
+3. winTool 桌面端（2026-12-19 mempanel 移植）：`x-api-key`，**仅限 DEFAULT_USER 名下的有效 key**。
+   桌面端只持有 url + owner key（没有浏览器登录 cookie），放行后直接复用 `/console/api/*`
+   全部既有端点，不为移植另造第二套接口；非 owner 的 key 一律不放行。
 
 fail-closed：没配 `PANEL_AUTH_HASH` / `PANEL_AUTH_SECRET` 时管理面一律 503 并说明怎么配，
 **绝不退化成「没登录也能用」**。
@@ -138,6 +141,25 @@ def token_ok(request: Request) -> bool:
     if not REVIEW_TOKEN or not got:
         return False
     return hmac.compare_digest(got, REVIEW_TOKEN)
+
+
+def api_key_owner(request: Request) -> bool:
+    """winTool 桌面端路线（2026-12-19 mempanel 移植）：只认 DEFAULT_USER 名下的有效 API key。
+
+    桌面端没有面板登录 cookie；复用 /console/api/* 既有实现，不新造接口。
+    多用户场景下非 owner 的 key 不放行，避免读到 owner 全局管理面。
+    """
+    got = (request.headers.get("x-api-key") or "").strip()
+    if not got:
+        return False
+    try:
+        from .config import DEFAULT_USER
+        from .service import resolve_user
+
+        user = resolve_user(got, client=str(request.headers.get("x-client") or "")[:80])
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(user and str(user.get("id")) == DEFAULT_USER)
 
 
 def allowed_path(path: str) -> bool:
@@ -268,7 +290,7 @@ class ConsoleAuthMiddleware(BaseHTTPMiddleware):
                  "hint": "跑 tools/set_panel_password.py 写 PANEL_AUTH_HASH / PANEL_AUTH_SECRET 进 docker/.env"},
                 status_code=503,
             )
-        if session_from_request(request) or token_ok(request):
+        if session_from_request(request) or token_ok(request) or api_key_owner(request):
             return await call_next(request)
         audit(event="api_denied", path=path, ip=request.client.host if request.client else "?",
               has_cookie=bool(cookie_value(request)), has_token=bool(bearer_token(request)))

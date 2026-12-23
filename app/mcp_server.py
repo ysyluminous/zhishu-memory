@@ -524,6 +524,19 @@ from .agent_jobs_api import register_agent_jobs  # noqa: E402
 register_collab(mcp)
 
 
+# 团队群聊引擎（/console/api/team*，2026-12-20）：Manager 语义理解 → 建卡拆 DAG →
+# 带岗位记忆派单交付。与 collab 同一套 custom_route/鉴权口径。
+from .team_engine import register_team  # noqa: E402
+
+register_team(mcp)
+
+# 客户端设备注册表（/console/api/client*，卡 t-20261220-49b8a3）：手机/桌面共用
+# /console/api/* 时登记设备与在线态；鉴权沿用同一个中间件，不另造门。
+from .client_device import register_client_device  # noqa: E402
+
+register_client_device(mcp)
+
+
 # 组织体系（/console/api/org*）：2026-12-01 用户拍板「全部执行」
 # 供应商/模型供应链 + 岗位与任职切换；api_key 入库但全链路掩码。
 register_org_supply(mcp)
