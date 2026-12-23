@@ -4,7 +4,8 @@
 - 生产 k3s 容器访问不到 Windows 本机 home（opencode.db / .workbuddy / .meituan-catpaw），
   所以「上行采集 + 下行写本地文件」只能由 Windows 本地跑；服务端只提供只读接口
   GET /console/api/sync_log 展示日志。
-- 可被 Windows 计划任务每 10 分钟跑一次；幂等可续跑：
+- 触发入口：winTool AI 菜单 → 兼容 AI 页顶部「↑ 上行 / ↓ 下行」按钮（Rust 命令
+  wintool_compat_sync spawn 本脚本）；不再使用 Windows 计划任务。幂等可续跑：
   * 上行：opencode 按 mem.sync_state(name='opencode') 毫秒游标增量；workbuddy 按本地
     state JSON 里的字节 offset 增量；catpaw 复用 tools/sync_sessions 的
     scan_catpaw + sync_state(name='catpaw')；记忆 MD 按内容 sha256 比对 mem.doc.hash。
@@ -17,6 +18,7 @@
     python tools/local_sync.py --only all
     python tools/local_sync.py --only down --dry-run
     python tools/local_sync.py --only up --limit 20        # 调试：每个来源最多 N 条
+    python tools/local_sync.py --clean-existing            # 一次性清洗存量注入/摘要（写前备份）
     python tools/local_sync.py --dsn "postgresql://..."     # 或 env MEM_DSN / 默认读 .secrets
 
 日志：每次 up/down/dry-run 都写 mem.sync_log；写日志失败只 stderr 提醒，不中断主流程。
@@ -52,10 +54,150 @@ from tools.sync_sessions import (  # noqa: E402
 OPENCODE_BAND = 84_000_000_000_000_000
 WORKBUDDY_BAND = 85_000_000_000_000_000
 
-WB_MAX_TEXT = 8000          # 同 dsh-plugin/lib/collect/util.js MAX_TEXT_CHARS
-WB_MAX_FILE_BYTES = 64 * 1024 * 1024
+# 会话文本上限：清洗（去注入上下文）后再截断，opencode / workbuddy 统一 20 万字符。
+WB_MAX_TEXT = 200_000
 DOC_MAX_CHARS = 200_000     # 同 markdown.js MAX_DOC_CHARS
 OPENCODE_TEXT_MAX = 200_000
+
+# 系统注入块（按工具）：先剥块/标签，再取真正的用户输入；剥完为空即判垃圾。
+_INJECTED_TAGS = (
+    "system-reminder", "expert_instructions", "sandbox_context", "memory_context",
+    "automation_context", "automation_memory_instruction", "automation_memory",
+)
+_TAG_BLOCK_RES = tuple(
+    re.compile(rf"<{tag}\b[^>]*/>|<{tag}\b[^>]*>[\s\S]*?</{tag}>", re.S)
+    for tag in _INJECTED_TAGS
+)
+_USER_QUERY_RE = re.compile(r"<user_query>([\s\S]*?)</user_query>", re.S)
+_JUNK_PREFIXES = (
+    "This session is being continued from a previous conversation",
+    "You are MausBot, a personal bot in OpenMausBot",
+    "You are the CAPTURE step",
+    "You are the ORGANIZE step",
+    "You are the TIDY step",
+    "Context from OpenMausBot updated since",
+    "<background-result",
+    "<cb_summary>",
+    "<cb_summary",
+    "<conversation_history_summary>",
+    "<conversation_history_summary",
+    "<persisted-output>",
+    "<system-reminder",
+    "<expert_instructions",
+    "<memory_context",
+    "<sandbox_context",
+    "<automation_context",
+    "<automation_memory",
+)
+_BOT_PROMPT_RE = re.compile(r"^You are .{0,120}personal bot in OpenMausBot", re.S)
+
+
+def clean_message_text(tool: str, role: str, text: str) -> tuple[str, str]:
+    """纯函数：剥掉工具注入的系统上下文/压缩摘要/角色提示，返回 (干净文本, 判废原因)。
+
+    - WorkBuddy: <system-reminder>…</system-reminder> 是工作区/身份文件上下文，后面
+      <user_query>…</user_query> 才是用户原话；直接取 user_query（哪怕原消息先被截断）。
+    - 妙手: <expert_instructions>/<sandbox_context>/<memory_context> 等是每轮注入的
+      角色与记忆说明，真正的任务提示在 </automation_memory_instruction> 之后。
+    - opencode: MausBot 系统提示/记忆步骤提示/子代理结果注入不是用户对话。
+    - 会话续接摘要（This session is being continued…）与 WorkBuddy <cb_summary> 是
+      重复历史压缩件，剥完为空即整条不入库。
+    """
+    t = text or ""
+    if not t.strip():
+        return "", "empty"
+    stripped = t
+    for rx in _TAG_BLOCK_RES:
+        stripped = rx.sub("", stripped)
+    # 先剥注入块再取 user_query（有时 user_query 在 system-reminder 之后）
+    if "<user_query>" in stripped and "<user_query>" in t:
+        queries = _USER_QUERY_RE.findall(stripped) or _USER_QUERY_RE.findall(t)
+        if queries:
+            stripped = "\n".join(q.strip() for q in queries).strip()
+    if "<user_query>" in stripped:
+        queries = _USER_QUERY_RE.findall(stripped)
+        if queries:
+            stripped = "\n".join(q.strip() for q in queries).strip()
+    s = stripped.strip()
+    if not s:
+        return "", "injected-only"
+    for pref in _JUNK_PREFIXES:
+        if s.startswith(pref):
+            return "", "junk-prefix:" + pref[:32]
+    if _BOT_PROMPT_RE.match(s):
+        return "", "junk-prefix:bot-prompt"
+    if not s.strip():
+        return "", "empty"
+    return s, ""
+
+
+# WorkBuddy 会话/归档目录 → 项目标签（2026-12-23 逐个读内容后由 AI 归类；新目录走路径推断）
+WORKBUDDY_SESSION_PROJECTS = {
+    "2026-09-17-11-02-23": "devops",
+    "2026-11-07-11-23-33": "devops",
+    "2026-11-08-18-02-04": "libtv-video",
+    "2026-11-09-01-00-00": "ai-native-self",
+    "2026-11-09-04-26-12": "devops",
+    "2026-11-09-10-02-34": "libtv-video",
+    "2026-11-09-14-22-52": "yunxiao/zhishu",
+    "2026-11-10-08-41-50": "yunxiao/zhishu",
+    "2026-11-11-00-05-53": "ai-native-self",
+    "2026-11-11-00-24-30": "yunxiao/zhishu",
+    "2026-11-11-00-47-00": "yunxiao/zhishu",
+    "2026-11-11-01-46-29": "yunxiao/zhishu",
+    "2026-11-11-10-15-00": "yunxiao/x-observe-probe",
+    "2026-11-11-11-16-53": "yunxiao/zhishu",
+    "2026-11-11-16-42-54": "yunxiao/zhishu",
+    "2026-11-11-16-48-39": "nas-organizer",
+    "2026-11-12-08-59-26": "x-creator",
+    "2026-11-15-17-48-03": "x-creator",
+    "2026-11-15-23-00-07": "libtv-video",
+    "2026-11-19-13-01-18": "yunxiao/zhishu",
+    "2026-11-22-22-08-11": "yunxiao/zhishu",
+    "2026-11-23-21-57-42": "yunxiao/zhishu",
+    "2026-11-27-09-19-36": "dsh-zhishu-memory",
+    "2026-11-30-09-26-32": "tcm-video",
+    "2026-11-30-21-29-07": "dsh-zhishu-memory",
+    "2026-12-01-09-18-42": "dsh-zhishu-memory",
+    "2026-12-02-14-20-58": "dsh-zhishu-memory",
+    "2026-12-02-14-45-59": "dsh-zhishu-memory",
+    "2026-12-02-15-12-24": "dsh-zhishu-memory",
+    "2026-12-02-21-46-19": "dsh-zhishu-memory",
+    "2026-12-03-08-43-46": "dsh-zhishu-memory",
+    "2026-12-03-15-07-11": "yunxiao/zhishu",
+    "2026-12-05-08-38-19": "libtv-video",
+    "2026-12-05-10-23-52": "yunxiao/zhishu",
+    "2026-12-05-10-42-55": "yunxiao/zhishu",
+    "2026-12-05-10-52-36": "dsh-zhishu-memory",
+    "2026-12-05-15-32-27": "zhishu-local-ai",
+    "2026-12-05-19-11-28": "dsh-zhishu-memory",
+    "2026-12-05-19-22-33": "dsh-zhishu-memory",
+    "2026-12-05-21-15-04": "dsh-zhishu-memory",
+    "2026-12-06-10-14-33": "yunxiao/zhishu",
+    "2026-12-10-09-07-39": "nas-organizer",
+    "2026-12-17-16-41-41": "winTool",
+    "2026-12-20-10-02-45": "devops",
+    "2026-12-21-07-25-07": "devops",
+    "20260403165852": "devops",
+    "20260403165855": "devops",
+    "20260403170349": "devops",
+    "20260407141722": "devops",
+    "20260407141725": "devops",
+    "20260407141851": "devops",
+    "20260407141856": "devops",
+    "20260407141858": "devops",
+    "20260415214734": "devops",
+    "20260415214739": "devops",
+    "20260415215020": "devops",
+    "20260419223913": "devops",
+    "20260419223917": "devops",
+    "20260419223919": "devops",
+    "20260511171642": "devops",
+}
+# ~/.workbuddy/projects/<slug>/.workbuddy/memory 的显式项目（slug 本身即一段会话目录）
+WORKBUDDY_SLUG_PROJECTS = {
+    "c-Users-asywr-WorkBuddy-2026-11-11-10-15-00": "dsh-zhishu-memory",
+}
 
 DIGEST_MAX_CHARS = 1500
 DIGEST_LIMIT = 30
@@ -328,7 +470,7 @@ def _opencode_v2_text(src: sqlite3.Connection, mid: str, role: str, data_raw: An
     if not isinstance(data, dict):
         return ""
     if role == "user":
-        return _clip_chars(str(data.get("text") or ""), OPENCODE_TEXT_MAX)
+        return str(data.get("text") or "")
     parts: list[str] = []
     for (ptext,) in src.execute(
             """select json_extract(data, '$.text') from session_part
@@ -337,14 +479,14 @@ def _opencode_v2_text(src: sqlite3.Connection, mid: str, role: str, data_raw: An
         if isinstance(ptext, str) and ptext.strip():
             parts.append(ptext)
     if parts:
-        return _clip_chars("\n".join(parts), OPENCODE_TEXT_MAX)
+        return "\n".join(parts)
     content = data.get("content")
     if isinstance(content, list):
         for block in content:
             if (isinstance(block, dict) and block.get("type") == "text"
                     and isinstance(block.get("text"), str) and block["text"].strip()):
                 parts.append(block["text"])
-    return _clip_chars("\n".join(parts), OPENCODE_TEXT_MAX)
+    return "\n".join(parts)
 
 
 def _opencode_conv(sid: str, stitle: Any, directory: Any, agent: Any, model_raw: Any,
@@ -441,7 +583,11 @@ def up_opencode(conn, logger: Logger, *, dry_run: bool, limit: int, user: str) -
                     grouped[mid]["parts"].append(text)
                 for mid in order:
                     item = grouped[mid]
-                    text = _clip_chars("\n".join(item["parts"]), OPENCODE_TEXT_MAX)
+                    cleaned, _reason = clean_message_text(
+                        "opencode", item["role"], "\n".join(item["parts"]))
+                    if not cleaned:
+                        continue
+                    text = _clip_chars(cleaned, OPENCODE_TEXT_MAX)
                     if not text:
                         continue
                     messages.append({
@@ -460,7 +606,11 @@ def up_opencode(conn, logger: Logger, *, dry_run: bool, limit: int, user: str) -
                         order by seq, time_created""",
                     (sid,)).fetchall()
                 for mid, typ, native_seq, mtime, data_raw in rows:
-                    text = _opencode_v2_text(src, mid, typ, data_raw)
+                    raw_text = _opencode_v2_text(src, mid, typ, data_raw)
+                    cleaned, _reason = clean_message_text("opencode", typ, raw_text)
+                    if not cleaned:
+                        continue
+                    text = _clip_chars(cleaned, OPENCODE_TEXT_MAX)
                     if not text:
                         continue
                     messages.append({
@@ -543,7 +693,8 @@ def scan_workbuddy_sessions(state: dict[str, Any], *, limit: int = 0
     root = _workbuddy_root() / "projects"
     prev_files = dict(((state.get("workbuddy") or {}).get("files") or {}))
     next_files = dict(prev_files)
-    stats = {"files": 0, "files_changed": 0, "files_too_large": 0, "messages_read": 0}
+    stats = {"files": 0, "files_changed": 0, "messages_read": 0,
+             "junk_skipped": 0, "files_streamed": 0}
     if not root.is_dir():
         return [], next_files, stats
     files = sorted(p for p in root.rglob("*.jsonl") if p.is_file())
@@ -559,11 +710,6 @@ def scan_workbuddy_sessions(state: dict[str, Any], *, limit: int = 0
         except OSError:
             continue
         cur_mtime = st.st_mtime * 1000
-        if st.st_size > WB_MAX_FILE_BYTES:
-            stats["files_too_large"] += 1
-            next_files[key] = {**(prev or {}), "tooLarge": True,
-                               "size": st.st_size, "mtimeMs": int(cur_mtime)}
-            continue
         prev_off = int((prev or {}).get("offset") or 0)
         prev_size = int((prev or {}).get("size") or 0)
         prev_mtime = float((prev or {}).get("mtimeMs") or 0)
@@ -578,17 +724,6 @@ def scan_workbuddy_sessions(state: dict[str, Any], *, limit: int = 0
                 next_files[key] = {**prev, "size": st.st_size, "mtimeMs": int(cur_mtime)}
                 stats["files_changed"] += 1
             continue
-        try:
-            with open(path, "rb") as fh:
-                fh.seek(prev_off)
-                buf = fh.read(st.st_size - prev_off)
-        except OSError:
-            continue
-        last_nl = buf.rfind(b"\n")
-        if last_nl < 0:
-            continue  # 只有半行，等写完下一轮再读
-        lines = buf[:last_nl + 1].decode("utf-8", errors="replace").split("\n")
-        lines.pop()
         meta = ({
             "sessionId": prev.get("sessionId") or path.stem,
             "cwd": prev.get("cwd") or "",
@@ -599,53 +734,70 @@ def scan_workbuddy_sessions(state: dict[str, Any], *, limit: int = 0
         msgs: list[dict[str, Any]] = []
         consumed_bytes = 0
         stop_budget = False
-        for line in lines:
-            if budget and processed + len(msgs) >= budget:
-                stop_budget = True
-                break
-            line_bytes = len(line.encode("utf-8")) + 1
-            consumed_bytes += line_bytes
-            if not line.strip():
-                continue
-            try:
-                ev = json.loads(line)
-            except Exception:
-                continue
-            if not isinstance(ev, dict):
-                continue
-            typ = str(ev.get("type") or "")
-            if typ == "session-meta":
-                if isinstance(ev.get("sessionId"), str) and ev.get("sessionId"):
-                    meta["sessionId"] = ev["sessionId"]
-                if isinstance(ev.get("cwd"), str) and ev.get("cwd"):
-                    meta["cwd"] = ev["cwd"]
-            elif typ == "ai-title":
-                if isinstance(ev.get("aiTitle"), str) and ev["aiTitle"].strip():
-                    meta["title"] = ev["aiTitle"].strip()
-            elif isinstance(ev.get("cwd"), str) and ev.get("cwd") and not meta["cwd"]:
-                meta["cwd"] = ev["cwd"]
-            if not meta["createdAt"]:
-                ts0 = _wb_ts(ev.get("timestamp"))
-                if ts0:
-                    meta["createdAt"] = ts0.isoformat()
-            if typ != "message":
-                continue
-            role = str(ev.get("role") or "")
-            if role not in ("user", "assistant"):
-                continue
-            text = _clip_chars(_wb_text(ev.get("content")), WB_MAX_TEXT)
-            if not text:
-                continue
-            ts = _wb_ts(ev.get("timestamp")) or _wb_ts(meta.get("createdAt"))
-            msgs.append({
-                "seq": sent + len(msgs),
-                "role": role,
-                "kind": "text",
-                "created_at": ts,
-                "text": text,
-                "content_hash": _sha(text)[:32],
-                "meta": {},
-            })
+        try:
+            with open(path, "rb") as fh:
+                fh.seek(prev_off)
+                while True:
+                    raw_line = fh.readline()
+                    if not raw_line:
+                        break
+                    if not raw_line.endswith(b"\n"):
+                        break  # 只有半行，等写完下一轮再读
+                    if budget and processed + len(msgs) >= budget:
+                        stop_budget = True
+                        break
+                    consumed_bytes += len(raw_line)
+                    line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+                    if not line.strip():
+                        continue
+                    try:
+                        ev = json.loads(line)
+                    except Exception:
+                        continue
+                    if not isinstance(ev, dict):
+                        continue
+                    typ = str(ev.get("type") or "")
+                    if typ == "session-meta":
+                        if isinstance(ev.get("sessionId"), str) and ev.get("sessionId"):
+                            meta["sessionId"] = ev["sessionId"]
+                        if isinstance(ev.get("cwd"), str) and ev.get("cwd"):
+                            meta["cwd"] = ev["cwd"]
+                    elif typ == "ai-title":
+                        if isinstance(ev.get("aiTitle"), str) and ev["aiTitle"].strip():
+                            meta["title"] = ev["aiTitle"].strip()
+                    elif isinstance(ev.get("cwd"), str) and ev.get("cwd") and not meta["cwd"]:
+                        meta["cwd"] = ev["cwd"]
+                    if not meta["createdAt"]:
+                        ts0 = _wb_ts(ev.get("timestamp"))
+                        if ts0:
+                            meta["createdAt"] = ts0.isoformat()
+                    if typ != "message":
+                        continue
+                    role = str(ev.get("role") or "")
+                    if role not in ("user", "assistant"):
+                        continue
+                    raw_text = _wb_text(ev.get("content"))
+                    if not raw_text.strip():
+                        continue
+                    cleaned, _reason = clean_message_text("workbuddy", role, raw_text)
+                    if not cleaned:
+                        stats["junk_skipped"] += 1
+                        continue
+                    text = _clip_chars(cleaned, WB_MAX_TEXT)
+                    if not text:
+                        continue
+                    ts = _wb_ts(ev.get("timestamp")) or _wb_ts(meta.get("createdAt"))
+                    msgs.append({
+                        "seq": sent + len(msgs),
+                        "role": role,
+                        "kind": "text",
+                        "created_at": ts,
+                        "text": text,
+                        "content_hash": _sha(text)[:32],
+                        "meta": {},
+                    })
+        except OSError:
+            continue
         new_state = {
             "offset": prev_off + consumed_bytes,
             "size": st.st_size,
@@ -680,7 +832,7 @@ def scan_workbuddy_sessions(state: dict[str, Any], *, limit: int = 0
                 "snippet": _clip_chars(first_user or msgs[0]["text"], 300),
                 "hash": _sha("\u241f".join(m["content_hash"] for m in msgs)),
                 "meta": {"provider": "workbuddy", "file": key,
-                         "session_id": meta["sessionId"]},
+                         "session_id": meta["sessionId"], "clean_version": 2},
                 "messages": msgs,
             })
         if stop_budget:
@@ -739,18 +891,150 @@ def _doc_title(text: str, default: str) -> str:
     return default
 
 
-def _iter_workbuddy_docs() -> Iterable[tuple[Path, str]]:
+_WB_SKIP_DIRS = {
+    "node_modules", ".git", "AppData", "binaries", "plugins", "cache",
+    "browser-runtime", "browser-profiles", "agent-browser-profiles", ".venv",
+    "venv", "__pycache__", "dist", "target", ".next", ".turbo", "site-packages",
+    ".cache",
+}
+
+
+def _wb_scan_roots() -> list[Path]:
+    raw = (os.getenv("WORKBUDDY_SCAN_ROOTS") or "").strip()
+    if raw:
+        return [Path(x) for x in raw.split(os.pathsep) if x.strip()]
+    return [_home(), Path("D:/code")]
+
+
+def _discover_workbuddy_memory_dirs() -> list[Path]:
+    """全盘找所有 <任意目录>/.workbuddy/memory（含 WorkBuddy 会话、归档、项目子目录）。
+
+    .workbuddy 自身只向下进 projects（里面还可能有 <slug>/.workbuddy/memory），
+    不进 connectors/skills 等大目录；node_modules/.git 等一律剪枝。
+    """
+    found: list[Path] = []
+    seen: set[str] = set()
+    for root in _wb_scan_roots():
+        try:
+            if not root.is_dir():
+                continue
+        except OSError:
+            continue
+        for dp, dn, _fn in os.walk(root):
+            base = os.path.basename(dp)
+            if base == ".workbuddy":
+                mem = Path(dp) / "memory"
+                key = str(mem).lower()
+                if mem.is_dir() and key not in seen:
+                    seen.add(key)
+                    found.append(mem)
+                dn[:] = [d for d in dn if d == "projects"]
+            else:
+                dn[:] = [d for d in dn if d not in _WB_SKIP_DIRS]
+    return sorted(found)
+
+
+def _wb_memdir_project(mem_dir: Path) -> tuple[str, str, str]:
+    """返回 (project, 文档路径前缀, 标题备注)。未知目录走路径推断，不丢数据。"""
+    p = Path(os.path.abspath(str(mem_dir)))      # 不跟随 junction/symlink，保留 ~/.dsh 与 D:/code 两条路径
+    wbdir = p.parent                       # <.workbuddy>
+    home = Path(os.path.abspath(str(_home())))
+    wbroot = Path(os.path.abspath(str(_workbuddy_root())))
+    if wbdir == wbroot:
+        return "全局", "tool/workbuddy/memory", "[WorkBuddy·全局]"
+    # ~/.workbuddy/projects/<slug>/.workbuddy/memory
+    try:
+        rel = wbdir.relative_to(wbroot / "projects")
+        parts = rel.parts
+        if len(parts) == 2 and parts[1] == ".workbuddy":
+            slug = parts[0]
+            proj = WORKBUDDY_SLUG_PROJECTS.get(slug) or slug
+            return (proj, f"tool/workbuddy/projects/{proj}/memory/projects-{slug}",
+                    f"[WorkBuddy·{proj}]")
+    except ValueError:
+        pass
+    # ~/WorkBuddy/<session>/.workbuddy 与 ~/WorkBuddy.trash-*/<session>/.workbuddy
+    try:
+        rel = wbdir.parent.relative_to(home)
+        parts = rel.parts
+        if len(parts) == 2 and (parts[0] == "WorkBuddy" or parts[0].startswith("WorkBuddy.trash")):
+            session = parts[1]
+            is_trash = parts[0].startswith("WorkBuddy.trash")
+            proj = WORKBUDDY_SESSION_PROJECTS.get(session) or (
+                f"archive/{session}" if is_trash else f"workbuddy/{session}")
+            origin = ("trash/" if is_trash else "sessions/") + session
+            return (proj, f"tool/workbuddy/projects/{proj}/memory/{origin}",
+                    f"[WorkBuddy·{proj}]")
+    except ValueError:
+        pass
+    # 仓库/项目目录下的 .workbuddy（~/.dsh/zhishu-memory/service 是服务运行目录）
+    ws = wbdir.parent
+    try:
+        rel_home = ws.relative_to(home)
+        if rel_home.as_posix() == ".dsh/zhishu-memory/service":
+            return ("dsh-zhishu-memory", "tool/workbuddy/projects/dsh-zhishu-memory/memory/dsh-service",
+                    "[WorkBuddy·dsh-zhishu-memory]")
+    except ValueError:
+        pass
+    try:
+        rel_code = ws.relative_to(Path(os.path.abspath("D:/code")))
+        proj = rel_code.as_posix()
+        return (proj, f"tool/workbuddy/projects/{proj}/memory/repo",
+                f"[WorkBuddy·{proj}]")
+    except ValueError:
+        pass
+    try:
+        rel_home = ws.relative_to(home)
+        proj = ws.name or rel_home.as_posix().replace("/", "-")
+        return (proj, f"tool/workbuddy/projects/{proj}/memory/repo",
+                f"[WorkBuddy·{proj}]")
+    except ValueError:
+        pass
+    proj = ws.name or "unknown"
+    key = _sha(str(ws).lower())[:8]
+    return (proj, f"tool/workbuddy/projects/{proj}/memory/repo-{key}",
+            f"[WorkBuddy·{proj}]")
+
+
+def _iter_workbuddy_docs() -> Iterable[tuple[Path, str, str]]:
+    """WorkBuddy 全部本地 md：全局根文档 + 根 memory/memery + 所有 .workbuddy/memory/**.md。"""
     root = _workbuddy_root()
-    for name in ("MEMORY.md", "SOUL.md", "USER.md"):
+    remark = "[WorkBuddy·全局]"
+    for name in ("MEMORY.md", "SOUL.md", "USER.md", "BOOTSTRAP.md", "IDENTITY.md"):
         p = root / name
         if p.is_file():
-            yield p, f"tool/workbuddy/{name}"
-    memdir = root / "memory"
-    if memdir.is_dir():
-        for p in sorted(memdir.glob("*_memory.md")):
+            yield p, f"tool/workbuddy/{name}", remark
+    memery = root / "memery"
+    if memery.is_dir():
+        for p in sorted(memery.glob("*.md")):
+            if p.is_file():
+                yield p, f"tool/workbuddy/memery/{p.name}", remark
+    for memdir in _discover_workbuddy_memory_dirs():
+        _proj, prefix, remark = _wb_memdir_project(memdir)
+        try:
+            paths = sorted(memdir.rglob("*.md"))
+        except OSError:
+            continue
+        for p in paths:
             if not p.is_file() or ".bak" in p.name:
                 continue
-            yield p, f"tool/workbuddy/memory/{p.name}"
+            rel = p.relative_to(memdir).as_posix()
+            yield p, f"{prefix}/{rel}", remark
+
+
+def _iter_opencode_docs() -> Iterable[tuple[Path, str, str]]:
+    """opencode 本地 md：~/.config/opencode/AGENTS.md 与 agents/*.md（不含 node_modules/skills）。"""
+    root = _home() / ".config" / "opencode"
+    remark = "[opencode]"
+    for rel in ("AGENTS.md",):
+        p = root / rel
+        if p.is_file():
+            yield p, f"tool/opencode/{rel}", remark
+    agents = root / "agents"
+    if agents.is_dir():
+        for p in sorted(agents.glob("*.md")):
+            if p.is_file() and ".bak" not in p.name:
+                yield p, f"tool/opencode/agents/{p.name}", remark
 
 
 def _catpaw_home() -> Path:
@@ -769,27 +1053,29 @@ def _catpaw_home() -> Path:
     return dirs[0]
 
 
-def _iter_catpaw_docs() -> Iterable[tuple[Path, str]]:
+def _iter_catpaw_docs() -> Iterable[tuple[Path, str, str]]:
+    """妙手全部本地 md：memory/**、desk/automations/**、desk_default_workspace/**。"""
     base = _catpaw_home()
     if not base.is_dir():
         return
-    p = base / "memory" / "MEMORY.md"
-    if p.is_file():
-        yield p, "tool/catpaw/memory/MEMORY.md"
-    dailydir = base / "memory" / "daily"
-    if dailydir.is_dir():
-        for p in sorted(dailydir.glob("*.md")):
-            if p.is_file() and ".bak" not in p.name:
-                yield p, f"tool/catpaw/memory/daily/{p.name}"
-    autodir = base / "desk" / "automations"
-    if autodir.is_dir():
-        for p in sorted(autodir.glob("*/memory.md")):
-            if p.is_file():
-                yield p, f"tool/catpaw/desk/automations/{p.parent.name}/memory.md"
+    remark = "[妙手]"
+    for sub, prefix in (
+        ("memory", "tool/catpaw/memory"),
+        ("desk/automations", "tool/catpaw/desk/automations"),
+        ("desk_default_workspace", "tool/catpaw/desk_default_workspace"),
+    ):
+        d = base / sub
+        if not d.is_dir():
+            continue
+        for p in sorted(d.rglob("*.md")):
+            if not p.is_file() or ".bak" in p.name:
+                continue
+            rel = p.relative_to(d).as_posix()
+            yield p, f"{prefix}/{rel}", remark
 
 
-def upsert_docs(conn, files: Iterable[tuple[Path, str]], *, dry_run: bool,
-                user: str) -> dict[str, Any]:
+def upsert_docs(conn, files: Iterable[tuple[Path, str] | tuple[Path, str, str]], *,
+                dry_run: bool, user: str) -> dict[str, Any]:
     changed: list[str] = []
     unchanged = 0
     skipped = 0
@@ -797,7 +1083,9 @@ def upsert_docs(conn, files: Iterable[tuple[Path, str]], *, dry_run: bool,
     total_bytes = 0
     total_files = 0
     with conn.cursor() as cur:
-        for p, doc_path in files:
+        for item in files:
+            p, doc_path = item[0], item[1]
+            remark = item[2] if len(item) > 2 else ""
             total_files += 1
             try:
                 raw = p.read_bytes()
@@ -805,21 +1093,24 @@ def upsert_docs(conn, files: Iterable[tuple[Path, str]], *, dry_run: bool,
             except OSError:
                 skipped += 1
                 continue
-            text = text[:DOC_MAX_CHARS]
             if not text.strip():
                 skipped += 1
                 continue
+            text = text[:DOC_MAX_CHARS]
             digest = _sha(text)
-            cur.execute("select hash from mem.doc where path=%s", (doc_path,))
+            title = _doc_title(text, p.stem)
+            if remark:
+                title = f"{remark} {title}"[:200]
+            cur.execute("select hash, title from mem.doc where path=%s", (doc_path,))
             row = cur.fetchone()
-            if row and (row[0] or "") == digest:
+            if row and (row[0] or "") == digest and (row[1] or "") == title:
                 unchanged += 1
                 continue
             changed.append(doc_path)
             total_bytes += len(text.encode("utf-8"))
             if not dry_run:
                 cur.execute(UPSERT_DOC, (
-                    doc_path, "doc", _doc_title(text, p.stem), text, digest, user,
+                    doc_path, "doc", title, text, digest, user,
                     str(p), digest,
                 ))
                 written += 1
@@ -834,15 +1125,23 @@ def up_docs(conn, logger: Logger, *, tool: str, dry_run: bool, user: str) -> dic
     if tool == "workbuddy":
         files = list(_iter_workbuddy_docs())
         target = str(_workbuddy_root())
+    elif tool == "opencode":
+        files = list(_iter_opencode_docs())
+        target = str(_home() / ".config" / "opencode")
     else:
         files = list(_iter_catpaw_docs())
         target = str(_catpaw_home())
     res = upsert_docs(conn, files, dry_run=dry_run, user=user)
+    meta = {**res, "by_project": {}}
+    for item in files:
+        remark = item[2] if len(item) > 2 else tool
+        meta["by_project"][remark] = meta["by_project"].get(remark, 0) + 1
     logger.log("up", tool, "docs", target=target, count=res["changed"],
-               bytes_=res["bytes"], meta=res)
+               bytes_=res["bytes"], meta=meta)
     print(f"[up][{tool}][docs] files={res['files']} changed={res['changed']} "
-          f"unchanged={res['unchanged']} written={res['written']} dry_run={dry_run}")
-    return {"ok": True, **res}
+          f"unchanged={res['unchanged']} skipped={res['skipped']} "
+          f"written={res['written']} dry_run={dry_run}")
+    return {"ok": True, **meta}
 
 
 # ── UP 3：catpaw 会话（AppData/Roaming/catpaw-moon/catpaw-memory-*.db）───────
@@ -866,6 +1165,31 @@ def up_catpaw_sessions(conn, logger: Logger, *, dry_run: bool, limit: int,
         return {"ok": False, "error": "catpaw db not found", "root": str(root)}
     cursor = get_cursor(conn, "catpaw")
     convs = scan_catpaw(db, cursor_ms=cursor, limit=limit if limit and limit > 0 else 0)
+    cleaned_convs: list[dict[str, Any]] = []
+    junk_skipped = 0
+    for c in convs:
+        kept: list[dict[str, Any]] = []
+        for m in c.get("messages") or []:
+            cleaned, _reason = clean_message_text("catpaw", m["role"], m["text"])
+            if not cleaned:
+                junk_skipped += 1
+                continue
+            text = _clip_chars(cleaned, DOC_MAX_CHARS)
+            if text != m["text"]:
+                m = {**m, "text": text, "content_hash": _sha(text)}
+            kept.append(m)
+        if not kept:
+            junk_skipped += len(c.get("messages") or [])
+            continue
+        c["messages"] = kept
+        c["message_count"] = len(kept)
+        first_user = next((m["text"] for m in kept if m["role"] == "user"), "")
+        c["snippet"] = _clip_chars(first_user or kept[0]["text"], 300)
+        c["hash"] = _sha("\u241f".join(m.get("content_hash") or "" for m in kept))
+        if not str(c.get("title") or "").strip() or _is_junk_text(str(c.get("title") or "")):
+            c["title"] = _clip_chars(first_user or kept[0]["text"], 60)
+        cleaned_convs.append(c)
+    convs = cleaned_convs
     new_cursor = cursor
     for c in convs:
         new_cursor = max(new_cursor, int(c.get("cursor_ms") or 0))
@@ -874,7 +1198,7 @@ def up_catpaw_sessions(conn, logger: Logger, *, dry_run: bool, limit: int,
         save_cursor(conn, "catpaw", new_cursor)
         conn.commit()
     meta = {"cursor_before": cursor, "cursor_after": new_cursor,
-            "sessions_scanned": len(convs), **res}
+            "sessions_scanned": len(convs), "junk_skipped": junk_skipped, **res}
     logger.log("up", "catpaw", "sessions", target=str(db),
                count=res["messages_inserted"], bytes_=res["text_bytes"], meta=meta)
     print(f"[up][catpaw] sessions={len(convs)} new_convs={res['new_convs']} "
@@ -882,6 +1206,237 @@ def up_catpaw_sessions(conn, logger: Logger, *, dry_run: bool, limit: int,
           f"cursor={cursor}->{new_cursor} db={db.name} dry_run={dry_run}")
     return {"ok": True, "sessions": len(convs), "cursor_before": cursor,
             "cursor_after": new_cursor, "db": str(db), **res}
+
+
+# ── 存量清洗：已入库的注入块/压缩摘要/系统提示去掉或改写（一次性，也可重复跑）──
+UP_CLEAN = """update mem.conv_message set text=%s, content_hash=%s
+                where conversation_id=%s and seq=%s and role=%s"""
+DEL_MSG = "delete from mem.conv_message where conversation_id=%s and seq=%s and role=%s"
+
+
+def _is_junk_text(t: str) -> bool:
+    s = (t or "").lstrip()
+    if not s:
+        return True
+    for pref in _JUNK_PREFIXES:
+        if s.startswith(pref):
+            return True
+    if _BOT_PROMPT_RE.match(s):
+        return True
+    return False
+
+
+def _clean_backup_write(fh, action: str, table: str, row: dict[str, Any]) -> None:
+    if fh is None:
+        return
+    rec = {"action": action, "table": table, **row}
+    fh.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
+
+
+def _clean_hash(old_hash: str, text: str) -> str:
+    full = _sha(text)
+    return full if len(old_hash or "") >= 64 else full[:32]
+
+
+def clean_existing_convs(conn, logger: Logger, *, dry_run: bool = False,
+                         user: str = "") -> dict[str, Any]:
+    """清洗 mem.conv_message 存量：
+
+    1) workbuddy：回读原始 jsonl，按旧 seq 映射逐条重建文本（修掉 8k 截断丢
+       <user_query> / 残留 system-reminder；注入块剥掉，空则删行）；原始文件不在
+       的残留行按存量文本直接清洗。
+    2) opencode/catpaw：按 clean_message_text 直接删/改（如 catpaw 的
+       expert_instructions+角色提示只留真正的任务原文）。
+    所有删/改前写本地 JSONL 备份；完成后按存活消息重算 conv 统计/标题/摘要。
+    """
+    stats = {"backup": "", "wb_updated": 0, "wb_deleted": 0, "wb_unmatched": 0,
+             "other_updated": 0, "other_deleted": 0, "convs_recomputed": 0}
+    bdir = _backup_dir()
+    bdir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    bpath = bdir / f"sessions-clean-{stamp}.jsonl"
+    stats["backup"] = str(bpath)
+    affected: set[str] = set()
+    fh = None if dry_run else open(bpath, "a", encoding="utf-8")
+    try:
+        with conn.cursor() as cur:
+            # ① workbuddy 用原始 jsonl 重建（仅旧口径 conv：meta.clean_version != 2；
+            #    旧解析 seq = 文件内 user/assistant 且 clip8000 非空的顺序）
+            cur.execute("select id, meta->>'file', coalesce(meta->>'clean_version','') "
+                        "from mem.conv where source='workbuddy'")
+            wb_convs = [(r[0], r[1]) for r in cur.fetchall() if r[1] and r[2] != "2"]
+            wb_rows: dict[tuple[str, int], dict[str, Any]] = {}
+            unmatched: dict[tuple[str, int], dict[str, Any]] = {}
+            if wb_convs:
+                cur.execute("select conversation_id, seq, role, text, content_hash, meta "
+                            "from mem.conv_message where kind='text' and conversation_id = any(%s)",
+                            ([c for c, _ in wb_convs],))
+                for cid, seq, role, text, ch, meta in cur.fetchall():
+                    rec = {"conversation_id": cid, "seq": int(seq), "role": role,
+                           "text": text or "", "content_hash": ch or "", "meta": meta}
+                    wb_rows[(cid, int(seq))] = rec
+                    unmatched[(cid, int(seq))] = rec
+            for cid, fpath in wb_convs:
+                p = Path(fpath)
+                if not p.is_file():
+                    continue
+                old_seq = -1
+                try:
+                    with open(p, encoding="utf-8", errors="replace") as f:
+                        for line in f:
+                            if not line.strip():
+                                continue
+                            try:
+                                ev = json.loads(line)
+                            except Exception:
+                                continue
+                            if not isinstance(ev, dict) or ev.get("type") != "message":
+                                continue
+                            role = str(ev.get("role") or "")
+                            if role not in ("user", "assistant"):
+                                continue
+                            raw = _wb_text(ev.get("content"))
+                            old_text = _clip_chars(raw, 8000)   # 旧口径 clip；空则旧解析不占 seq
+                            if not old_text.strip():
+                                continue
+                            old_seq += 1
+                            key = (cid, old_seq)
+                            rec = wb_rows.get(key)
+                            if rec is None:
+                                continue
+                            unmatched.pop(key, None)
+                            cleaned, _reason = clean_message_text("workbuddy", role, raw)
+                            new_text = _clip_chars(cleaned, WB_MAX_TEXT) if cleaned else ""
+                            if not new_text:
+                                affected.add(cid)
+                                stats["wb_deleted"] += 1
+                                _clean_backup_write(fh, "delete", "conv_message", rec)
+                                if not dry_run:
+                                    cur.execute(DEL_MSG, (cid, old_seq, rec["role"]))
+                            elif new_text != rec["text"]:
+                                affected.add(cid)
+                                stats["wb_updated"] += 1
+                                _clean_backup_write(fh, "update", "conv_message", rec)
+                                if not dry_run:
+                                    cur.execute(UP_CLEAN, (new_text, _sha(new_text)[:32],
+                                                           cid, old_seq, rec["role"]))
+                except OSError:
+                    continue
+            # 原始文件找不到/未覆盖的存量 workbuddy 行：直接清洗
+            for rec in unmatched.values():
+                cid = rec["conversation_id"]
+                cleaned, _reason = clean_message_text("workbuddy", rec["role"], rec["text"])
+                if not cleaned:
+                    affected.add(cid)
+                    stats["wb_unmatched"] += 1
+                    stats["wb_deleted"] += 1
+                    _clean_backup_write(fh, "delete", "conv_message", rec)
+                    if not dry_run:
+                        cur.execute(DEL_MSG, (cid, rec["seq"], rec["role"]))
+                else:
+                    new_text = _clip_chars(cleaned, WB_MAX_TEXT)
+                    if new_text != rec["text"]:
+                        affected.add(cid)
+                        stats["wb_unmatched"] += 1
+                        stats["wb_updated"] += 1
+                        _clean_backup_write(fh, "update", "conv_message", rec)
+                        if not dry_run:
+                            cur.execute(UP_CLEAN, (new_text, _clean_hash(rec["content_hash"], new_text),
+                                                   cid, rec["seq"], rec["role"]))
+            # ①b workbuddy 旧导入残留的非 text 行（tool-result / message / ''）：工具输出与注入块不保留
+            cur.execute("select m.conversation_id, m.seq, m.role, m.kind, m.text, m.content_hash, m.meta "
+                        "from mem.conv_message m join mem.conv c on c.id=m.conversation_id "
+                        "where c.source='workbuddy' and m.kind <> 'text'")
+            for cid, seq, role, kind, text, ch, meta in cur.fetchall():
+                seq = int(seq)
+                rec = {"conversation_id": cid, "seq": seq, "role": role, "kind": kind,
+                       "text": text or "", "content_hash": ch or "", "meta": meta}
+                cleaned, _reason = ("", "tool-result") if kind == "tool-result" else \
+                    clean_message_text("workbuddy", role, text or "")
+                if not cleaned:
+                    affected.add(cid)
+                    stats["wb_legacy_deleted"] = stats.get("wb_legacy_deleted", 0) + 1
+                    _clean_backup_write(fh, "delete", "conv_message", rec)
+                    if not dry_run:
+                        cur.execute(DEL_MSG, (cid, seq, role))
+                elif cleaned != (text or ""):
+                    affected.add(cid)
+                    stats["wb_legacy_updated"] = stats.get("wb_legacy_updated", 0) + 1
+                    _clean_backup_write(fh, "update", "conv_message", rec)
+                    if not dry_run:
+                        cur.execute(UP_CLEAN, (_clip_chars(cleaned, WB_MAX_TEXT),
+                                               _clean_hash(rec["content_hash"], cleaned),
+                                               cid, seq, role))
+            # ② opencode / catpaw 存量直接清洗
+            cur.execute("select c.source, m.conversation_id, m.seq, m.role, m.text, "
+                        "m.content_hash, m.meta from mem.conv_message m "
+                        "join mem.conv c on c.id=m.conversation_id "
+                        "where c.source in ('opencode','catpaw')")
+            for source, cid, seq, role, text, ch, meta in cur.fetchall():
+                seq = int(seq)
+                rec = {"conversation_id": cid, "seq": seq, "role": role,
+                       "text": text or "", "content_hash": ch or "", "meta": meta}
+                cleaned, _reason = clean_message_text(source, role, text or "")
+                if not cleaned:
+                    affected.add(cid)
+                    stats["other_deleted"] += 1
+                    _clean_backup_write(fh, "delete", "conv_message", rec)
+                    if not dry_run:
+                        cur.execute(DEL_MSG, (cid, seq, role))
+                elif cleaned != (text or ""):
+                    affected.add(cid)
+                    new_text = _clip_chars(cleaned,
+                                           OPENCODE_TEXT_MAX if source == "opencode" else DOC_MAX_CHARS)
+                    stats["other_updated"] += 1
+                    _clean_backup_write(fh, "update", "conv_message", rec)
+                    if not dry_run:
+                        cur.execute(UP_CLEAN, (new_text, _clean_hash(rec["content_hash"], new_text),
+                                               cid, seq, role))
+            if not dry_run:
+                conn.commit()
+                # 重算受影响会话的统计/标题/摘要
+                if affected:
+                    cur.execute("select id, title from mem.conv where id = any(%s)",
+                                (list(affected),))
+                    titles = {r[0]: r[1] or "" for r in cur.fetchall()}
+                    cur.execute("select conversation_id, seq, role, text, content_hash "
+                                "from mem.conv_message where conversation_id = any(%s) "
+                                "order by conversation_id, seq",
+                                (list(affected),))
+                    grouped: dict[str, list[tuple[str, str, str]]] = {}
+                    for cid, _seq, role, text, ch in cur.fetchall():
+                        grouped.setdefault(cid, []).append((role, text or "", ch or ""))
+                    updates = []
+                    for cid in affected:
+                        rows = grouped.get(cid, [])
+                        first_user = next((t for role, t, _ in rows
+                                           if role == "user" and t.strip()), "")
+                        first_any = rows[0][1] if rows else ""
+                        title = titles.get(cid, "")
+                        if (not title.strip() or _is_junk_text(title)) and rows:
+                            title = _clip_chars(first_user or first_any, 60)
+                        updates.append((
+                            len(rows),
+                            _clip_chars(first_user or first_any, 300),
+                            _sha("\u241f".join(ch for _, _, ch in rows)) if rows else "",
+                            title[:200], cid,
+                        ))
+                    if updates:
+                        cur.executemany(
+                            "update mem.conv set message_count=%s, snippet=%s, hash=%s, title=%s "
+                            "where id=%s", updates)
+                    stats["convs_recomputed"] = len(updates)
+                conn.commit()
+    finally:
+        if fh is not None:
+            fh.close()
+    meta = {**stats, "affected_convs": len(affected)}
+    logger.log("up", "all", "clean", target=str(_data_dir() / "compat" / "backups"),
+               count=stats["wb_deleted"] + stats["wb_updated"] + stats["other_deleted"] +
+               stats["other_updated"] + stats.get("wb_legacy_deleted", 0) +
+               stats.get("wb_legacy_updated", 0), meta=meta)
+    print(json.dumps(meta, ensure_ascii=False, default=str))
+    return meta
 
 
 # ── DOWN：mem.rule active 规则 → 三工具指令文件标记块 ────────────────────────
@@ -1133,6 +1688,8 @@ def run(*, only: str, dry_run: bool, dsn: str, limit: int, user: str,
                 try:
                     summary["up"]["opencode"] = up_opencode(
                         conn, logger, dry_run=dry_run, limit=limit, user=user)
+                    summary["up"]["opencode_docs"] = up_docs(
+                        conn, logger, tool="opencode", dry_run=dry_run, user=user)
                 except Exception as exc:
                     err = _short_err(exc)
                     logger.log("up", "opencode", "sessions", target=str(_opencode_db()),
@@ -1200,7 +1757,25 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--tools", default="", help="逗号分隔：opencode,workbuddy,catpaw（默认全部）")
     ap.add_argument("--user", default=os.getenv("MEM_DEFAULT_USER", "owner"))
     ap.add_argument("--json", action="store_true", help="只输出 JSON 摘要")
+    ap.add_argument("--clean-existing", action="store_true",
+                    help="一次性清洗 mem.conv_message 存量注入块/摘要/系统提示（写前备份）")
     args = ap.parse_args(argv)
+    if args.clean_existing:
+        conn = psycopg.connect(load_dsn(args.dsn), connect_timeout=10, keepalives=1,
+                               keepalives_idle=30, keepalives_interval=10,
+                               keepalives_count=5)
+        try:
+            logger = Logger(conn, uuid.uuid4().hex[:16], args.dry_run)
+            res = clean_existing_convs(conn, logger, dry_run=args.dry_run, user=args.user)
+            conn.commit()
+        finally:
+            conn.close()
+        if args.json:
+            print(json.dumps({"ok": True, "clean": res}, ensure_ascii=False, default=str))
+        else:
+            print("SUMMARY " + json.dumps({"ok": True, "clean": res},
+                                          ensure_ascii=False, default=str))
+        return 0
     tools_sel = [t.strip().lower() for t in args.tools.split(",") if t.strip()] or \
         ["opencode", "workbuddy", "catpaw"]
     summary = run(only=args.only, dry_run=args.dry_run, dsn=args.dsn,
