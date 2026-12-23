@@ -423,7 +423,13 @@ _DOC_SCORE_WEIGHT = 1.2
 _TERM_SPLIT = re.compile(r"[\s,，。;；、/|]+")
 _MAX_TERMS = 8
 _CJK_RUN = re.compile(r"[\u4e00-\u9fff]+")
-_GRAM_LIMIT = 12
+# term 预算 12→8（2026-12-11 c011 search 提速）：gram cover 精排 SQL 对每个 term 在
+# mem.doc/mem.conv 全表逐行展开 4 个 trigram 表达式（ilike×2 + word_similarity×2 +
+# density replace + similarity），实测耗时与 term 数近似线性——1 term 3.5s、2 term 8.8s、
+# 12 term 28s（review/search-latency-report.md §1.3）。长句 query 的第二分句判别词本来
+# 就会溢出预算（g006 实证），截到 8 优先保住前半句有效词，整体延迟约减半。
+# 回滚：MEM_GRAM_LIMIT=12 环境变量即可恢复旧预算（不改代码），或把本默认值改回 12。
+_GRAM_LIMIT = _env_int("MEM_GRAM_LIMIT", 8)
 # 虚词 2-gram 先滤掉：它们几乎每篇都有，留着只会把候选池冲淡。
 _GRAM_STOP = frozenset(
     """这个 那个 我们 你们 他们 什么 怎么 为什 是不 不是 可以 需要 应该 一个 一下
@@ -461,16 +467,39 @@ def _is_code_query(q: str) -> bool:
 
 
 def _gram_terms(q: str) -> list[str]:
-    """中文按 2-gram 切（2026-11-16 P1）：旧行为把整句当一个 term 做 ilike，必 0 条。"""
+    """中文按 2-gram 切（2026-11-16 P1）：旧行为把整句当一个 term 做 ilike，必 0 条。
+
+    c043（t-20261212-c043 ⑥ 召回缺口）：多分句 query 按「分句轮转」取词再截断
+    （MEM_SEARCH_TERM_BALANCE，默认开）——旧实现按出现顺序前缀截断，长句第二分句的
+    判别词（g001 的「域名」、g003 的「派单」）会被 _GRAM_LIMIT 预算挤掉，是期望文档
+    未召回的主因之一；=0 时逐字回退旧前缀截断。
+    """
     terms: list[str] = []
     seen: set[str] = set()
-    for run in _CJK_RUN.findall(q or ""):
-        grams = [run] if len(run) == 1 else [run[i : i + 2] for i in range(len(run) - 1)]
-        for g in grams:
-            if g in _GRAM_STOP or g in seen:
-                continue
-            seen.add(g)
-            terms.append(g)
+    runs = _CJK_RUN.findall(q or "")
+    if _c043_on("MEM_SEARCH_TERM_BALANCE") and len(runs) > 1:
+        buckets: list[list[str]] = []
+        for run in runs:
+            grams = [run] if len(run) == 1 else [run[i : i + 2] for i in range(len(run) - 1)]
+            bucket: list[str] = []
+            for g in grams:
+                if g in _GRAM_STOP or g in seen:
+                    continue
+                seen.add(g)
+                bucket.append(g)
+            buckets.append(bucket)
+        while any(buckets):
+            for b in buckets:
+                if b:
+                    terms.append(b.pop(0))
+    else:
+        for run in runs:
+            grams = [run] if len(run) == 1 else [run[i : i + 2] for i in range(len(run) - 1)]
+            for g in grams:
+                if g in _GRAM_STOP or g in seen:
+                    continue
+                seen.add(g)
+                terms.append(g)
     for word in _TERM_SPLIT.split(q or ""):
         w = word.strip()
         if not w or _CJK_RUN.fullmatch(w):
@@ -652,6 +681,345 @@ def _personal_score_and_match(
     return score, match
 
 
+def _doc_row_item(row: Any, terms: list[str]) -> dict[str, Any]:
+    """mem.doc 精排行 → 结果项（2026-12-11 c011 从 _personal_rows 内联映射抽出，字段逐一相同）。"""
+    at = row[4].isoformat() if row[4] else None
+    info = _match_info(terms, row[2] or "", row[3] or "", _snippet(row[3]))
+    return {
+        "scope": "personal",
+        "type": "doc",
+        "source": "mem.doc",
+        "kind": row[1],
+        "id": row[0],
+        "title": row[2] or "",
+        "snippet": _snippet(row[3]),
+        "date": at,
+        "at": at,
+        "last_synced_at": at,
+        "anchor": _anchor("mem.doc", row[0], at=at),
+        "meta": _is_meta_note(row[2] or "", row[0] or ""),
+        "match": info,
+        "score": round(float(row[5]) * _DOC_SCORE_WEIGHT, 4),
+    }
+
+
+def _conv_row_item(row: Any, terms: list[str]) -> dict[str, Any]:
+    """mem.conv 精排行 → 结果项（2026-12-11 c011 从 _personal_rows 内联映射抽出，字段逐一相同）。"""
+    at = row[4].isoformat() if row[4] else None
+    info = _match_info(terms, row[2] or "", row[3] or "", _snippet(row[3]))
+    return {
+        "scope": "personal",
+        "type": "conversation",
+        "source": "mem.conv",
+        "kind": "conversation",
+        "id": row[0],
+        "session": row[0],
+        "title": row[2] or row[1],
+        "snippet": _snippet(row[3] or ""),
+        "date": at,
+        "at": at,
+        "last_synced_at": at,
+        "message_count": row[5],
+        "anchor": _anchor("mem.conv", row[0], at=at),
+        "match": info,
+        "score": round(float(row[6]), 4),
+    }
+
+
+def _coarse_candidates(
+    cur,
+    params: dict[str, Any],
+    n_terms: int,
+    include_pending: bool,
+    include_history: bool,
+    kind: str,
+    sup_filter: str,
+    cand_cap: int,
+    topn_per_term: int = 0,
+) -> tuple[list[str], list[str]]:
+    """两阶段召回第一阶段：GIN trgm 索引粗筛，doc/conv 各取 ≤cand_cap 个候选键。
+
+    为什么快：每个 ilike 分支单独就能吃 trgm GIN 索引（BitmapOr 拼多支索引扫描），而
+    精排 SQL 把 N 个 term 揉成一个加权表达式，规划器拆不开 → 全表逐行求值（12 term ≈
+    28s，review/search-latency-report.md §1.3）。粗筛只求「超集 + 便宜」，打分留给第二阶段。
+    为什么安全：粗筛条件是精排 match 的超集——能通过 match 的行必有 term ilike 命中，
+    必在候选集里；只可能多放不会漏放（除「trigram 相似度非零但无子串命中」的行，
+    风险见报告 §4 方案 B）。conv 侧 snippet 直接 ilike：NULL snippet 两边都不命中，
+    与精排 coalesce(snippet,'') ilike 等价（term 非空时）。
+    """
+    kind_sql = " and kind = %(kind)s" if kind else ""
+    coarse_params = {**params, "cand_cap": cand_cap}
+    doc_hit = " or ".join(
+        f"(title ilike %(p{i})s or body ilike %(p{i})s)" for i in range(n_terms)
+    )
+    doc_extra = (" and (%(incl_pending)s or path not like '%%/pending/%%')"
+                 " and path not like '%%/rejected/%%'" + sup_filter + kind_sql)
+    conv_hit = " or ".join(
+        f"(title ilike %(p{i})s or snippet ilike %(p{i})s)" for i in range(n_terms)
+    )
+    conv_sup = "" if include_history else " and id <> all(%(sup)s)"
+    if topn_per_term > 0:
+        # c010 变体 A：每词单独一条 ilike + similarity(title, query) 排序取 topN，
+        # Python 侧去重并集——每分支各自吃 GIN 索引（单 term 选择性高），比 OR 拼
+        # 大查询更快；代价是「该词命中但相似度排名靠后」的行可能不进候选集（recall
+        # 风险），默认关，golden 回归量化后再定默认。
+        coarse_params["topn"] = topn_per_term
+        doc_cands = _coarse_per_term(cur, coarse_params, n_terms, "doc", "path",
+                                    doc_hit, doc_extra)
+        conv_cands = _coarse_per_term(cur, coarse_params, n_terms, "conv", "id",
+                                     conv_hit, conv_sup)
+    else:
+        cur.execute(
+            f"""select path from mem.doc
+                where user_id = %(uid)s and ({doc_hit})
+                  {doc_extra}
+                limit %(cand_cap)s""",
+            coarse_params,
+        )
+        doc_cands = [r[0] for r in cur.fetchall()]
+        cur.execute(
+            f"""select id from mem.conv
+                where user_id = %(uid)s and ({conv_hit})
+                  {conv_sup}
+                limit %(cand_cap)s""",
+            coarse_params,
+        )
+        conv_cands = [r[0] for r in cur.fetchall()]
+    return doc_cands, conv_cands
+
+
+def _coarse_per_term(cur, params: dict[str, Any], n_terms: int, table: str,
+                     key_col: str, hit: str, extra_where: str) -> list[str]:
+    """每词 topN 粗筛（c010 变体 A）：单 term ilike + similarity 排序，去重并集。"""
+    out: list[str] = []
+    seen: set[str] = set()
+    for i in range(n_terms):
+        cur.execute(
+            f"""select {key_col} from mem.{table}
+                where user_id = %(uid)s and ({hit})
+                  {extra_where}
+                order by similarity(lower(title), lower(%(q)s)) desc, updated_at desc
+                limit %(topn)s""",
+            params,
+        )
+        for r in cur.fetchall():
+            if r[0] not in seen:
+                seen.add(r[0])
+                out.append(r[0])
+    return out
+
+
+def _search_doc_candidates(
+    cur,
+    params: dict[str, Any],
+    n_terms: int,
+    include_pending: bool,
+    kind: str,
+    cand_cap: int,
+) -> list[str] | None:
+    """c026 物化倒排粗筛：GIN(terms) 命中 + 每词交集计数排序（不做 similarity 全量排序）。
+
+    口径：mem.search_doc.terms 与查询词同 tokenization（中文 2-gram + 英文小写词，
+    构建器 overnight/build_search_doc.py 与触发器 mem.search_doc_sync() 同源）；
+    查询侧查找前对 term 做 .lower()（中文不受影响）。terms && matched 走 GIN 索引，
+    cardinality(交集) = 命中词数，order by 命中数 desc 取 top-cand_cap——即
+    「每词 topN 交集」。item_state/kind/user_id 过滤在此完成，精排 SQL 一行不改。
+    任何异常返回 None → 调用方回退 legacy 粗筛（异常不扩散，与两阶段同款容错）。
+    """
+    try:
+        matched = [str(params.get(f"t{i}", "")).lower() for i in range(n_terms)]
+        matched = [t for t in matched if t]
+        if not matched:
+            return None
+        state_sql = (" and item_state <> 'rejected'"
+                     " and (%(incl_pending)s or item_state <> 'pending')")
+        kind_sql = " and kind = %(kind)s" if (kind or "").strip() else ""
+        cur.execute(
+            f"""select path from (
+                   select path,
+                          cardinality(array(select unnest(terms) intersect
+                                            select unnest(%(matched)s::text[]))) as m,
+                          updated_at
+                   from mem.search_doc
+                   where user_id = %(uid)s and terms && %(matched)s::text[]
+                     {state_sql}{kind_sql}
+                   order by m desc, updated_at desc
+                   limit %(cap)s
+                 ) t""",
+            {**params, "matched": matched, "cap": cand_cap},
+        )
+        return [r[0] for r in cur.fetchall()]
+    except Exception:
+        return None
+
+
+def _fine_sql_builder(table: str, key_col: str, body_expr: str, n_terms: int,
+                       op: str, weights: list[float] | None, quote_penalty: bool,
+                       extra: str, meta_re: str, meta_pen: float) -> str:
+    """c010 变体 B（真去重）：两阶段精排 SQL。
+
+    旧写法每行对每词重复求值 trigram 表达式（cover 里 ilike×N、score 里
+    ilike×N + word_similarity×2N + density×N + similarity），实测 doc 精排
+    3.1-5.8s 是 personal 侧最大头。本 builder：CTE 里每词只算一次
+      t_i（标题命中）/ h_i（标题或正文命中）/ wt_i / wb_i / d_i + sim_q + 惩罚列，
+    外层 where（cover/and/or 由 h_i 列拼）与 score 只引用列——表达式求值
+    次数从 ~5N 次/行降到 N 次/行。
+    """
+    w = weights if weights and len(weights) == n_terms else [1.0] * n_terms
+    wsum = _weight_sum(w)
+    ti = [f"title ilike %(p{i})s" for i in range(n_terms)]
+    hit = [f"(title ilike %(p{i})s or {body_expr} ilike %(p{i})s)" for i in range(n_terms)]
+    if table == "doc":
+        cols = [f"{key_col} as k", "kind", "title", "body", "updated_at"]
+    else:
+        cols = [f"{key_col} as k", "source", "title", "snippet",
+                "updated_at", "message_count"]
+    for i in range(n_terms):
+        cols.append(f"(case when {ti[i]} then 1 else 0 end) as t{i}")
+        cols.append(f"(case when {hit[i]} then 1 else 0 end) as h{i}")
+        cols.append(f"word_similarity(lower(%(t{i})s), lower(title)) * {w[i]:.4f} as wt{i}")
+        cols.append(f"word_similarity(lower(%(t{i})s), lower({body_expr})) * {w[i]:.4f} as wb{i}")
+        cols.append(
+            f"((length(lower({body_expr}))"
+            f" - length(replace(lower({body_expr}), lower(%(t{i})s), '')))::float"
+            f" / greatest(length(%(t{i})s), 1) / greatest(length({body_expr}), 1))"
+            f" * {w[i]:.4f} as d{i}"
+        )
+    cols.append("similarity(lower(title), lower(%(q)s)) as sim_q")
+    cols.append("(case when title ~ '^session-[0-9a-f]{{8}}-' then 0.5 else 1.0 end) as sess")
+    cols.append(f"(case when title ~* %(meta_re)s then %(meta_pen)s else 1.0 end) as metap")
+    if quote_penalty:
+        cols.append(f"(case when {body_expr} like %(qpat)s then {_QUOTE_PENALTY} else 1.0 end) as quot")
+    where = (f"user_id = %(uid)s and {key_col} = any(%({table}_cands)s)" + extra)
+    cte_cols = ", ".join(cols)
+    if op == "cover":
+        outer_where = ("(" + " + ".join(f"{w[i]:.6f} * h{i}" for i in range(n_terms))
+                       + f") >= {0.30 * wsum:.6f}")
+    elif op == "and":
+        outer_where = " and ".join(f"h{i} = 1" for i in range(n_terms))
+    else:
+        outer_where = " or ".join(f"h{i} = 1" for i in range(n_terms))
+    title_hits = " + ".join(f"t{i}" for i in range(n_terms))
+    # 0.6 分支用 t_i 列引用（不是内联 ilike）：排序键每行要算一次 score，
+    # 内联 8 个 ilike 会让 Sort 阶段单行成本爆炸（EXPLAIN 实测 Sort 6.1s）。
+    all_title = " + ".join(f"t{i}" for i in range(n_terms))
+    base = (
+        f"(case when {all_title} = {n_terms} then 0.6 else 0 end)"
+        f" + ({' + '.join(f'wt{i}' for i in range(n_terms))}) / {wsum:.6f}"
+        f" + ({' + '.join(f'wb{i}' for i in range(n_terms))}) / {wsum:.6f} * 0.5"
+        f" + ({' + '.join(f'd{i}' for i in range(n_terms))}) / {wsum:.6f} * 100.0"
+        " + sim_q * 0.3"
+    )
+    score = (
+        f"(({base}) * (1.0 + 0.5 * ({title_hits}))) * sess * metap"
+        + (" * quot" if quote_penalty else "")
+        + (f" + similarity(lower(k), lower(%(q)s)) * 1.0" if table == "doc" else "")
+    )
+    if table == "doc":
+        select_cols = ("k as path, kind, title, body, updated_at, "
+                       + score + " as score")
+    else:
+        select_cols = ("k as id, source, title, snippet, updated_at, "
+                       "message_count, " + score + " as score")
+    return (
+        f"with s as materialized (\n"
+        f"  select {cte_cols}\n"
+        f"  from mem.{table} where {where}\n"
+        f")\n"
+        f"select {select_cols}\n"
+        f"from s where ({outer_where})\n"
+        "order by score desc, updated_at desc limit %(lim)s"
+    )
+
+
+def _presel_cands(fc, table: str, key_col: str, body_expr: str, n_terms: int,
+                  params: dict[str, Any], cands: list[str],
+                  extra_where: str, pre_k: int,
+                  length_penalty: bool = False) -> list[str]:
+    """c014（2026-12-11）精排预筛：把大候选集用便宜键预排序收缩到 top-pre_k。
+
+    病根：cap=2000（部署态，为保 recall）时精排 SQL 对全部候选逐行求值打分表达式
+    （word_similarity×2N + density×N + ilike×3N），本地实测 doc 精排 3-6s@cap300 →
+    10-31s@cap2000，cover 存活 0 时 OR 兜底轮再乘一轮（g010/g013 实测 21.6/31.1s）。
+    做法：先只算便宜列（标题命中 th / 标题或正文命中 hh / 标题相似度 sq——全是
+    ilike+短文本 similarity，不碰 word_similarity 长正文），order by 取 top-pre_k，
+    完整打分 SQL 只对这 pre_k 行跑（表达式一字未改，排序语义不变）。
+    召回安全：预筛键是 cover 分子的无权版（title/body ilike 命中数）+ 标题相似度——
+    密度文档（正文命中多，hh 高）不会被截掉；被截的只有「几乎无任何命中」的行，
+    它们打不出高分。任何异常由调用方回退原候选集（= 部署态行为）。
+    回滚：MEM_SEARCH_FINE_PRESELECT=0（默认 1=开）或 MEM_SEARCH_FINE_PRESELECT_K 调大。
+    """
+    th = "(" + " + ".join(f"(case when title ilike %(p{i})s then 1 else 0 end)"
+                        for i in range(n_terms)) + ")"
+    hh = "(" + " + ".join(
+        f"(case when (title ilike %(p{i})s or {body_expr} ilike %(p{i})s) then 1 else 0 end)"
+        for i in range(n_terms)) + ")"
+    if length_penalty:
+        # c026：命中密度键（hh/正文长度）——倒排命中计数偏袒长文档，纯 th/hh/sq 键
+        # 会放进长文候选把精排逐行 trigram 成本放大（g013 实测 presel300 avg 正文
+        # 5207 vs legacy 1364，精排 9.5s vs 1.35s）；密度键让「短而命中密」的文档优先。
+        order_key = ("th desc, (hh::float / greatest(blen, 1)) desc, sq desc, "
+                     "blen asc, updated_at desc")
+    else:
+        order_key = "th desc, hh desc, sq desc, updated_at desc"
+    inner_cols = (f"{key_col} as k, {th} as th, {hh} as hh,\n"
+                  f"         similarity(lower(title), lower(%(q)s)) as sq, updated_at")
+    if length_penalty:
+        inner_cols += (", length(" + body_expr + ") as blen")
+    fc.execute(
+        f"select k from (\n"
+        f"  select {inner_cols}\n"
+        f"  from mem.{table}\n"
+        f"  where user_id = %(uid)s and {key_col} = any(%(cands)s)\n"
+        f"    {extra_where}\n"
+        f") t\n"
+        f"order by {order_key} limit %(pre_k)s",
+        {**params, "cands": cands, "pre_k": pre_k},
+    )
+    return [r[0] for r in fc.fetchall()]
+
+
+def _pending_weight_enabled() -> bool:
+    """开关 MEM_SEARCH_PENDING_WEIGHT（c039）：默认 1（开）；=0/false/no/off 完全回退旧排序。
+
+    语义：include_pending=true 召回时，待审条目（item_state='pending' 或 doc 路径
+    含 /pending/ 段）在「同分」时一律排在正式条目之后——只动选取顺序，不改
+    score 字段、不改返回结构（纯重排，回滚无数据副作用）。
+    回滚步骤：set MEM_SEARCH_PENDING_WEIGHT=0 后重启/重载服务即可；=0 时
+    _rank_v2_key / _personal_sort_key 逐字回到 c039 之前形态（旧排序完全恢复）。
+    """
+    return os.environ.get("MEM_SEARCH_PENDING_WEIGHT", "1").strip().lower() not in (
+        "0", "false", "no", "off",
+    )
+
+
+def _is_pending_item(item: dict[str, Any]) -> bool:
+    """待审条目判定（c039）：显式 item_state='pending'，或 doc 路径含 /pending/ 段。
+
+    与召回层 SQL 同口径（`path like '%/pending/%'`）；会话条目无待审态，
+    只认 item_state 显式标记。判定只用于排序降权，不影响召回与过滤。
+    """
+    if str(item.get("item_state") or "").strip() == "pending":
+        return True
+    if item.get("source") == "mem.doc" or item.get("type") == "doc":
+        return "/pending/" in str(item.get("id") or "")
+    return False
+
+
+def _personal_sort_key(x: dict[str, Any]) -> tuple[Any, ...]:
+    """search_personal 排序键：score desc → [c039 pending 同分降权] → date desc。
+
+    旧键：(score, date) reverse。c039 追加中间位「待审极性」——同分时 pending
+    一律排在正式条目之后：reverse=True 下待审取 0、正式取 1（0 排后面），且该位
+    在 date 之前（更新的 pending 不再靠日期抢位）；开关 MEM_SEARCH_PENDING_WEIGHT=0
+    时该位恒 1，所有行等价旧键 (score, date)（稳定排序保原序，回滚零行为差异）。
+    """
+    score = x.get("score") or 0.0
+    date = x.get("date") or ""
+    formal = 0 if (_pending_weight_enabled() and _is_pending_item(x)) else 1
+    return (score, formal, date)
+
+
 def _personal_rows(
     cur,
     params: dict[str, Any],
@@ -662,6 +1030,10 @@ def _personal_rows(
     include_pending: bool = False,
     include_history: bool = False,
     kind: str = "",
+    timing: dict[str, float] | None = None,
+    doc_cands_override: list[str] | None = None,
+    conv_cands_override: list[str] | None = None,
+    doc_len_aware: bool = False,
 ) -> list[dict[str, Any]]:
     # 版本管理 B 档（2026-11-29 用户定）：默认只出最新——被接替的旧条照旧不出现；
     # 显式 include_history=true 才把旧条放回来（历史要查得到，口径见 app/doc_version.py）。
@@ -688,65 +1060,208 @@ def _personal_rows(
     # kind 过滤（t-20261202-34da4e）：只在 personal 文档侧生效，空=不过滤（向后兼容）。
     kind_sql = " and kind = %(kind)s" if kind else ""
     terms = [str(params.get(f"t{i}", "")) for i in range(n_terms)]
+    meta_re = str(params.get("meta_re", "x"))
+    meta_pen = float(params.get("meta_pen", 1.0))
+
+    # ── 两阶段召回 + doc/conv 并行精排（2026-12-11 c011 search 提速）────────────
+    # 为什么改：精排 SQL 对每个 term 在全表逐行展开 4 个 trigram 表达式（ilike×2 +
+    # word_similarity×2 + density replace + similarity），耗时与 term 数近似线性
+    # （1 term 3.5s / 2 term 8.8s / 12 term 28s，review/search-latency-report.md §1.3）。
+    # 做法：① 粗筛——title/body（或 snippet）ilike 任一 term，每个 ilike 分支单独吃现成
+    #    GIN trgm 索引（install/init.sql 的 doc_title_trgm / doc_body_trgm /
+    #    conv_snippet_trgm），BitmapOr 扫索引取 ≤300 个候选 path/id；
+    #    ② 精排——只在候选集内跑原来那条打分 SQL（表达式一字未改），order by score。
+    # 安全边界：粗筛是精排 match 的超集（cover/and/or 都由 title/body ilike 命中构成），
+    #    凡能过 match 的行必有 term 子串命中、必在候选集内；被截的只有「trigram 相似度
+    #    非零但无 ilike 子串命中」的行（风险中低，报告 §4 方案 B）。召回不足 3 条时
+    #    search_personal 照旧走 OR 兜底轮，兜底语义不变。
+    # 并发：doc 与 conv 两段精排各借一条连接并行跑，把两段全表扫描时间重叠；任一支
+    #    异常 → 整体回退旧串行全表（结果集不变、异常不扩散）。
+    # 开关：MEM_SEARCH_TWO_STAGE=0 一键回退旧逻辑（默认开）；MEM_SEARCH_CAND_CAP 调候选数。
+    two_stage = os.environ.get("MEM_SEARCH_TWO_STAGE", "1").strip().lower() not in (
+        "0", "false", "no", "off",
+    )
+    cand_cap = _env_int("MEM_SEARCH_CAND_CAP", 300)
+    # c010 优化开关（默认全关 = c011 行为逐字不变；bench_search_parts.py 量化后定默认）：
+    #   MEM_SEARCH_TOPN_COARSE>0        粗筛每词 topN 并集（变体 A）
+    #   MEM_SEARCH_FINE_MATERIALIZED=1  精排打分表达式物化（变体 B）
+    topn_per_term = _env_int("MEM_SEARCH_TOPN_COARSE", 0)
+    materialized = os.environ.get("MEM_SEARCH_FINE_MATERIALIZED", "0").strip().lower() not in (
+        "0", "false", "no", "off",
+    )
+    # c014 精排预筛（默认开；=0 一键回退部署态「全候选打分」行为）：
+    #   MEM_SEARCH_FINE_PRESELECT=0     关闭预筛（候选集原样进精排）
+    #   MEM_SEARCH_FINE_PRESELECT_K=N  预筛后进精排的行数（默认 300）
+    preselect = os.environ.get("MEM_SEARCH_FINE_PRESELECT", "1").strip().lower() not in (
+        "0", "false", "no", "off",
+    )
+    pre_k = _env_int("MEM_SEARCH_FINE_PRESELECT_K", 300)
+    doc_cands: list[str] | None = None
+    conv_cands: list[str] | None = None
+    # c010 变体 C2：调用方可传入已算好的候选集（兜底轮复用 cover 轮结果）
+    if doc_cands_override is not None and conv_cands_override is not None:
+        doc_cands = doc_cands_override
+        conv_cands = conv_cands_override
+    elif two_stage and n_terms > 0:
+        _t0 = time.monotonic() if timing is not None else 0.0
+        try:
+            doc_cands, conv_cands = _coarse_candidates(
+                cur, params, n_terms, include_pending, include_history,
+                kind, sup_filter, cand_cap, topn_per_term,
+            )
+        except Exception:
+            doc_cands, conv_cands = None, None  # 粗筛失败不拖死检索：回退旧全表
+        finally:
+            if timing is not None:
+                timing["coarse_ms"] = timing.get("coarse_ms", 0.0) + (time.monotonic() - _t0) * 1000.0
+
     rows: list[dict[str, Any]] = []
-    cur.execute(
-        f"""select path, kind, title, body, updated_at, {score_doc} as score
-            from mem.doc
-            where user_id = %(uid)s and ({match_doc})
-              and (%(incl_pending)s or path not like '%%/pending/%%')
-              and path not like '%%/rejected/%%'
-              {sup_filter}{kind_sql}
-            order by score desc, updated_at desc limit %(lim)s""",
-        params,
-    )
-    for row in cur.fetchall():
-        at = row[4].isoformat() if row[4] else None
-        info = _match_info(terms, row[2] or "", row[3] or "", _snippet(row[3]))
-        rows.append({
-            "scope": "personal",
-            "type": "doc",
-            "source": "mem.doc",
-            "kind": row[1],
-            "id": row[0],
-            "title": row[2] or "",
-            "snippet": _snippet(row[3]),
-            "date": at,
-            "at": at,
-            "last_synced_at": at,
-            "anchor": _anchor("mem.doc", row[0], at=at),
-            "meta": _is_meta_note(row[2] or "", row[0] or ""),
-            "match": info,
-            "score": round(float(row[5]) * _DOC_SCORE_WEIGHT, 4),
-        })
-    cur.execute(
-        f"""select id, source, title, snippet, updated_at, message_count, {score_conv} as score
-            from mem.conv
-            where user_id = %(uid)s and ({match_conv})
-              {'' if include_history else 'and id <> all(%(sup)s)'}
-            order by score desc, updated_at desc limit %(lim)s""",
-        params,
-    )
-    for row in cur.fetchall():
-        at = row[4].isoformat() if row[4] else None
-        info = _match_info(terms, row[2] or "", row[3] or "", _snippet(row[3]))
-        rows.append({
-            "scope": "personal",
-            "type": "conversation",
-            "source": "mem.conv",
-            "kind": "conversation",
-            "id": row[0],
-            "session": row[0],
-            "title": row[2] or row[1],
-            "snippet": _snippet(row[3] or ""),
-            "date": at,
-            "at": at,
-            "last_synced_at": at,
-            "message_count": row[5],
-            "anchor": _anchor("mem.conv", row[0], at=at),
-            "match": info,
-            "score": round(float(row[6]), 4),
-        })
-    rows.sort(key=lambda x: (x.get("score") or 0.0, x.get("date") or ""), reverse=True)
+    fine_done = False  # 两阶段精排是否完整成功（False → 落回旧串行全表）
+    if two_stage and doc_cands is not None and conv_cands is not None:
+        # 两阶段 + doc/conv 并行：两条 SQL 与旧全表版逐字一致，只多一个候选集过滤
+        doc_params = {**params, "doc_cands": doc_cands}
+        conv_params = {**params, "conv_cands": conv_cands}
+
+        def _doc_fine():
+            cands = doc_cands  # 闭包局部名：闭包内再赋值不许污染外层 doc_cands
+            if not cands:  # 空候选集短路（= any(空数组) 在 PG 里要显式转型，没必要送进去）
+                return []
+            with _conn(MEM_DSN) as c:
+                with c.cursor() as fc:
+                    if preselect and len(cands) > pre_k:
+                        # c014 预筛：便宜键 top-pre_k 再打分（异常回退原候选集）
+                        _t0 = time.monotonic() if timing is not None else 0.0
+                        try:
+                            cands = _presel_cands(
+                                fc, "doc", "path", "body", n_terms, doc_params, cands,
+                                " and (%(incl_pending)s or path not like '%%/pending/%%')"
+                                " and path not like '%%/rejected/%%'" + sup_filter + kind_sql,
+                                pre_k, doc_len_aware,
+                            )
+                            doc_params["doc_cands"] = cands
+                        except Exception:
+                            pass  # 预筛失败：原候选集照跑（= 部署态行为，异常不扩散）
+                        finally:
+                            if timing is not None:
+                                timing["doc_presel_ms"] = timing.get("doc_presel_ms", 0.0) + (time.monotonic() - _t0) * 1000.0
+                    _t0 = time.monotonic() if timing is not None else 0.0
+                    fc.execute(
+                        _fine_sql_builder("doc", "path", "body", n_terms, op,
+                                       weights, True, sup_filter + kind_sql,
+                                       meta_re, meta_pen)
+                        if materialized else
+                        f"""select path, kind, title, body, updated_at, {score_doc} as score
+                            from mem.doc
+                            where user_id = %(uid)s and ({match_doc})
+                              and (%(incl_pending)s or path not like '%%/pending/%%')
+                              and path not like '%%/rejected/%%'
+                              and path = any(%(doc_cands)s)
+                              {sup_filter}{kind_sql}
+                            order by score desc, updated_at desc limit %(lim)s""",
+                        doc_params,
+                    )
+                    _rows = fc.fetchall()
+                    if timing is not None:
+                        timing["doc_fine_ms"] = timing.get("doc_fine_ms", 0.0) + (time.monotonic() - _t0) * 1000.0
+                    return _rows
+
+        def _conv_fine():
+            cands = conv_cands  # 闭包局部名（同上）
+            if not cands:
+                return []
+            with _conn(MEM_DSN) as c:
+                with c.cursor() as fc:
+                    if preselect and len(cands) > pre_k:
+                        # c014 预筛（conv 侧同口径：标题/snippet 命中 + 标题相似度）
+                        _t0 = time.monotonic() if timing is not None else 0.0
+                        try:
+                            cands = _presel_cands(
+                                fc, "conv", "id", "coalesce(snippet, '')", n_terms,
+                                conv_params, cands,
+                                "" if include_history else " and id <> all(%(sup)s)",
+                                pre_k,
+                            )
+                            conv_params["conv_cands"] = cands
+                        except Exception:
+                            pass  # 预筛失败：原候选集照跑（= 部署态行为，异常不扩散）
+                        finally:
+                            if timing is not None:
+                                timing["conv_presel_ms"] = timing.get("conv_presel_ms", 0.0) + (time.monotonic() - _t0) * 1000.0
+                    _t0 = time.monotonic() if timing is not None else 0.0
+                    fc.execute(
+                        _fine_sql_builder("conv", "id", "coalesce(snippet, '')", n_terms,
+                                       op, weights, False,
+                                       '' if include_history else ' and id <> all(%(sup)s)',
+                                       meta_re, meta_pen)
+                        if materialized else
+                        f"""select id, source, title, snippet, updated_at, message_count, {score_conv} as score
+                            from mem.conv
+                            where user_id = %(uid)s and ({match_conv})
+                              and id = any(%(conv_cands)s)
+                              {'' if include_history else 'and id <> all(%(sup)s)'}
+                            order by score desc, updated_at desc limit %(lim)s""",
+                        conv_params,
+                    )
+                    _rows = fc.fetchall()
+                    if timing is not None:
+                        timing["conv_fine_ms"] = timing.get("conv_fine_ms", 0.0) + (time.monotonic() - _t0) * 1000.0
+                    return _rows
+
+        doc_exc: Exception | None = None
+        conv_exc: Exception | None = None
+        doc_rows: list = []
+        conv_rows: list = []
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fut_doc = pool.submit(_doc_fine)
+            fut_conv = pool.submit(_conv_fine)
+            try:
+                doc_rows = fut_doc.result()
+            except Exception as exc:
+                doc_exc = exc  # 异常可回收：记下后整体回退旧串行全表
+            try:
+                conv_rows = fut_conv.result()
+            except Exception as exc:
+                conv_exc = exc
+        if doc_exc is None and conv_exc is None:
+            # 映射也放进成功判据：任一行解析炸了一样回退，不拼半截结果
+            rows = ([_doc_row_item(r, terms) for r in doc_rows]
+                    + [_conv_row_item(r, terms) for r in conv_rows])
+            fine_done = True
+
+    if not fine_done:
+        # 旧逻辑：doc/conv 串行全表扫描（开关关 / 粗筛失败 / 精排异常时的保底路径）
+        _t0 = time.monotonic() if timing is not None else 0.0
+        cur.execute(
+            f"""select path, kind, title, body, updated_at, {score_doc} as score
+                from mem.doc
+                where user_id = %(uid)s and ({match_doc})
+                  and (%(incl_pending)s or path not like '%%/pending/%%')
+                  and path not like '%%/rejected/%%'
+                  {sup_filter}{kind_sql}
+                order by score desc, updated_at desc limit %(lim)s""",
+            params,
+        )
+        for row in cur.fetchall():
+            rows.append(_doc_row_item(row, terms))
+        if timing is not None:
+            timing["doc_fullscan_ms"] = timing.get("doc_fullscan_ms", 0.0) + (time.monotonic() - _t0) * 1000.0
+        _t0 = time.monotonic() if timing is not None else 0.0
+        cur.execute(
+            f"""select id, source, title, snippet, updated_at, message_count, {score_conv} as score
+                from mem.conv
+                where user_id = %(uid)s and ({match_conv})
+                  {'' if include_history else 'and id <> all(%(sup)s)'}
+                order by score desc, updated_at desc limit %(lim)s""",
+            params,
+        )
+        for row in cur.fetchall():
+            rows.append(_conv_row_item(row, terms))
+        if timing is not None:
+            timing["conv_fullscan_ms"] = timing.get("conv_fullscan_ms", 0.0) + (time.monotonic() - _t0) * 1000.0
+
+    # c039：排序键中间位 = 待审极性（开关 MEM_SEARCH_PENDING_WEIGHT，=0 时恒 1
+    # = 旧键逐字等价）；同分时 pending 排在正式条目之后，不改 score/结构。
+    rows.sort(key=_personal_sort_key, reverse=True)
     return rows[:limit]
 
 
@@ -836,7 +1351,8 @@ def _exact_id_path_hits(query: str, user_id: str, limit: int = 3,
 
 
 def search_personal(query: str, user_id: str, limit: int = 10, include_pending: bool = False,
-                    include_history: bool = False, kind: str = "") -> list[dict[str, Any]]:
+                    include_history: bool = False, kind: str = "",
+                    timing: dict[str, float] | None = None) -> list[dict[str, Any]]:
     """个人检索：gram 模式按 IDF 加权覆盖度召回 + 加权排序；legacy 模式保持原行为。
 
     user_id 过滤是 SQL 硬条件，检索结果不会跨用户（隔离用例见 tests/test_search_isolation.py）。
@@ -846,7 +1362,9 @@ def search_personal(query: str, user_id: str, limit: int = 10, include_pending: 
     if not q:
         return []
     limit = max(1, min(limit, 50))
-    terms = _digit_variants(_expand_synonyms(_terms(q) or [q]), q)
+    # c043 ④：口语 query 归一化（拍胸脯/没实测 → 实测基线；没动静/三小时 → 超时/无进展）。
+    # 追加的是整词（不是 gram），只在 MEM_SEARCH_COLLOQUIAL 开（默认）时生效，=0 逐字回退。
+    terms = _colloquial_terms(q, _digit_variants(_expand_synonyms(_terms(q) or [q]), q))
     params: dict[str, Any] = {
         "uid": user_id,
         "lim": limit,
@@ -858,23 +1376,71 @@ def search_personal(query: str, user_id: str, limit: int = 10, include_pending: 
         params[f"p{i}"] = _like(term)
         params[f"t{i}"] = term
     gram_mode = os.environ.get("MEM_RETRIEVAL", "gram").strip().lower() != "legacy"
+    # c010 变体 C2：粗筛一次、兜底轮复用（两 rough SQL 逐字相同，候选集一致）
+    cand_reuse = os.environ.get("MEM_SEARCH_CAND_REUSE", "1").strip().lower() not in (
+        "0", "false", "no", "off",
+    )
+    # c026 物化倒排后端（默认 legacy=现行为；=materialized 时 doc 候选走
+    # mem.search_doc GIN(terms) 倒排，conv 候选仍走原 ilike 粗筛，精排不变）
+    backend = os.environ.get("MEM_SEARCH_BACKEND", "").strip().lower()
+    materialized = backend == "materialized"
+    shared_cands: tuple[list[str], list[str]] | None = None
+    if cand_reuse and gram_mode and len(terms) > 1:
+        try:
+            with _conn(MEM_DSN) as c0:
+                with c0.cursor() as cur0:
+                    coarse_params = _visibility.with_hidden({
+                        **params,
+                        "incl_pending": bool(include_pending),
+                    })
+                    sup_filter = "" if include_history else _visibility.hidden_param()
+                    cand_cap = _env_int("MEM_SEARCH_CAND_CAP", 300)
+                    if materialized:
+                        doc_cands = _search_doc_candidates(
+                            cur0, coarse_params, len(terms), include_pending,
+                            kind, cand_cap,
+                        )
+                        if doc_cands is None or len(doc_cands) == 0:
+                            # 倒排粗筛失败/空候选：回退 legacy（tokenization 边界的
+                            # 假空结果由 legacy ilike 子串兜底，召回优先）
+                            shared_cands = None
+                        else:
+                            # conv 侧无物化表，仍走原粗筛；doc 侧用倒排候选
+                            conv_cands = _coarse_candidates(
+                                cur0, coarse_params, len(terms), include_pending,
+                                include_history, kind, sup_filter, cand_cap,
+                                _env_int("MEM_SEARCH_TOPN_COARSE", 0),
+                            )[1]
+                            shared_cands = (doc_cands, conv_cands)
+                    else:
+                        shared_cands = _coarse_candidates(
+                            cur0, coarse_params, len(terms), include_pending, include_history,
+                            kind, sup_filter,
+                            cand_cap,
+                            _env_int("MEM_SEARCH_TOPN_COARSE", 0),
+                        )
+        except Exception:
+            shared_cands = None  # 预粗筛失败：各轮照旧自己跑（回退旧行为）
     with _conn(MEM_DSN) as c:
         with c.cursor() as cur:
             weights = _idf_weights(cur, user_id, len(terms), params) if gram_mode else None
             first_op = "cover" if gram_mode else "and"
             out = _personal_rows(cur, params, len(terms), limit, first_op, weights, include_pending,
-                                 include_history, kind)
+                                 include_history, kind, timing, doc_len_aware=materialized,
+                                 *(shared_cands if shared_cands else (None, None))[:2])
             if gram_mode and len(out) < 3 and len(terms) > 1:
                 # 召回不足时补一轮 OR 并合并（漏召回比排错更严重，宁可多给候选再精排）
                 extra = _personal_rows(cur, params, len(terms), limit, "or", weights, include_pending,
-                                       include_history, kind)
+                                       include_history, kind, timing, doc_len_aware=materialized,
+                                       *(shared_cands if shared_cands else (None, None))[:2])
                 seen = {r.get("id") for r in out}
                 out += [r for r in extra if r.get("id") not in seen]
-                out.sort(key=lambda x: (x.get("score") or 0.0, x.get("date") or ""), reverse=True)
+                out.sort(key=_personal_sort_key, reverse=True)
                 out = out[:limit]
             if not out and len(terms) > 1:
                 out = _personal_rows(cur, params, len(terms), limit, "or", weights, include_pending,
-                                     include_history, kind)
+                                     include_history, kind, timing, doc_len_aware=materialized,
+                                     *(shared_cands if shared_cands else (None, None))[:2])
     return out
 
 
@@ -925,13 +1491,22 @@ def _search_rule_results(user_id: str, query: str,
     # WO-F2：先按 query 命中筛，再按置顶/优先级取前 8。
     # 以前是 `recs[:8]` 先截断再匹配，规则一多（实测 active 200 条、命中排 53 位）
     # 关键词命中的规则会被静默挤掉，search 就返回不到规则。
-    matched = [rec for rec in recs if _rule_hit(rec, query)]
-    matched.sort(key=lambda r: (bool(r.get("pinned")), int(r.get("priority") or 0)), reverse=True)
+    # c043 ⑥（MEM_SEARCH_RULE_GRAM，默认开）：命中判定加入 gram 重叠分，并按
+    # 「置顶 → 重叠数 → 优先级」排序——口语 query 的整句切词匹配不上规则标题时，
+    # 「巡检/小时/派单」这类 2-gram 仍能把对应红线召回；=0 回退旧整词匹配。
+    _gram_on = _c043_on("MEM_SEARCH_RULE_GRAM")
+    matched = [rec for rec in recs if _rule_hit_score(rec, query, gram=_gram_on) > 0]
+    matched.sort(
+        key=lambda r: (bool(r.get("pinned")),
+                       _rule_hit_score(r, query, gram=_gram_on),
+                       int(r.get("priority") or 0)),
+        reverse=True,
+    )
     for rec in matched[:8]:
         path = rec.get("path") or ""
         if not path:
             continue
-        matched_hit = _rule_hit(rec, query)
+        matched_hit = _rule_hit(rec, query, gram=_gram_on)
         # gate 无条件注入；search 只在 query 命中规则标题/摘要/项目/主题时置顶。
         if not matched_hit:
             continue
@@ -977,9 +1552,454 @@ def _search_rule_results(user_id: str, query: str,
     return results, items
 
 
+# ── c012（2026-12-11）：search 排序 v2 = kind 多样性配额 + 标题命中加权 ─────────────────
+# 病根：两阶段召回 + cap2000（c011）把延迟修下来后，golden recall@5=0.3875、
+# MRR=0.1587；人工复核发现漏检主因不是召回而是排序——_search_rule_results 把
+# 「命中」的规则无条件置前，规则类文档占满 top5，语义相关的普通文档被挤到 6 名外。
+# 修法（只改选取顺序，不动任何 score 字段，返回结构不变）：
+#   ① 标题命中加权：query 有效词命中标题 → 参与比较的分数加 +20%/词的相对权重，
+#      「问域名」类问题优先命中讲域名的文档，而不是靠正文/主题沾边的通用规则；
+#   ② kind 配额：最终 top5 里 rule/redline 最多 2 条，超出的顺延到 top5 之后，
+#      空出的位次由后续候选按重排后的顺序补位；
+#   ③ 防回归：精确命中（exact）与「标题命中的规则」仍置前——WO-F2 契约和
+#      「红线 删除 校验」这类规则 query 的 top1 仍是对应 rule（tests 里锁断言）。
+# 回滚：环境变量 MEM_SEARCH_RANK_V2=0（默认 1=开）→ 完全回到 c011 旧排序；
+#       score 字段与返回结构均未改，回滚无需数据侧动作，重启/重载服务即生效。
+_RANK_V2_RULE_KINDS = ("rule", "redline")
+_RANK_V2_QUOTA = 2            # 最终 top5 里 rule/redline 最多条数
+_RANK_V2_TITLE_BONUS = 0.20   # 标题每命中一个有效词的相对权重（任务建议 0.15~0.25 取中）
+_RANK_V2_TOPN = 5             # 配额窗口 = top5（与 golden recall@5 口径对齐）
+_RANK_V2_POOL = 15            # v2 开启时 personal 内部扩池上限（3×top5，供配额补位）
+
+# ── c013（2026-12-11）：事实卡优先档（fact first）──────────────────────────────
+# 病根：8 条 kind='fact' 事实卡（facts/services/*.md 这类「服务现在跑在哪」的事实）
+# 埋在普通文档档里，agent 搜不到；直接无条件置前又会污染无关查询。
+# 修法（仍只改选取顺序，不动 score/结构）：
+#   ① 仅当事实卡标题命中 query 有效词（_title_hit_count>0，与召回同源词表）才进
+#      事实优先档，排在规则（rule/redline）之前、精确命中（exact）之后；
+#   ② 事实卡之间按标题命中数 → updated_at（新的在前）排序；
+#   ③ top5 里事实卡最多 2 条（_RANK_V2_FACT_QUOTA），超出的顺延到 top5 之后，
+#      与规则配额同一套两阶段填位，不占满。
+# 回滚：环境变量 MEM_SEARCH_FACT_FIRST=0（默认 1=开）→ 事实卡不插队、不限配额，
+#       完全回到 c012 排序；与 MEM_SEARCH_RANK_V2 相互独立（v2=0 时本就无 v2 重排）。
+_RANK_V2_FACT_KIND = "fact"
+_RANK_V2_FACT_QUOTA = 2       # 最终 top5 里 fact 最多条数（防占满）
+
+
+def _rank_v2_enabled() -> bool:
+    """开关 MEM_SEARCH_RANK_V2：默认 1（开）；=0/false/no/off 完全回退 c011 旧排序。
+
+    回滚步骤：set MEM_SEARCH_RANK_V2=0（或删掉 search() 里 _rank_v2_apply 调用）
+    后重启/重载服务即可；排序 v2 是纯重排，不写库、不改 score，回滚无数据副作用。
+    """
+    return os.environ.get("MEM_SEARCH_RANK_V2", "1").strip().lower() not in (
+        "0", "false", "no", "off",
+    )
+
+
+def _fact_first_enabled() -> bool:
+    """开关 MEM_SEARCH_FACT_FIRST（c013）：默认 1（开）；=0/false/no/off 回退。
+
+    回滚步骤：set MEM_SEARCH_FACT_FIRST=0 后重启/重载服务即可；事实卡优先档是
+    纯重排（不写库、不改 score、不改返回结构），回滚无数据侧副作用。回退后事实卡
+    回到普通文档档参与常规排序，也不受事实配额约束（= c012 行为）。
+    """
+    return os.environ.get("MEM_SEARCH_FACT_FIRST", "1").strip().lower() not in (
+        "0", "false", "no", "off",
+    )
+
+
+def _fact_recency(item: dict[str, Any]) -> float:
+    """事实卡 updated_at → 可比数值（越大越新；排序键取负实现「新的在前」）。
+
+    date/updated_at 是 ISO 字符串（_doc_row_item 的 "date" 字段）；解析失败或
+    缺失按 0 处理——只影响事实卡彼此之间的次序，不跨类比较。
+    """
+    d = item.get("date") or item.get("updated_at") or ""
+    try:
+        return datetime.fromisoformat(str(d).replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return 0.0
+
+
+def _title_hit_count(query: str, title: str) -> int:
+    """query 有效词命中标题的次数（大小写不敏感子串；词表复用 _terms，与召回同源）。
+
+    为什么用子串包含而不是再分词比对：标题命中是「强相关」信号——讲这件事的文档
+    标题一般直接含 query 关键词；词面包含即算，方向对、代价低，误伤由
+    「小权重只在池内竞争 + 配额只动 top5」两层兜住。
+    """
+    t = (title or "").lower()
+    if not t:
+        return 0
+    hits = 0
+    for term in dict.fromkeys(_match_terms(query or "")):
+        w = (term or "").strip().lower()
+        if len(w) >= 2 and w in t:
+            hits += 1
+    return hits
+
+
+def _rank_v2_key(idx: int, item: dict[str, Any], hits: int, fact_first: bool = False,
+                 pending_weight: bool = False,
+                 rule_boost: float = 1.0) -> tuple[Any, ...]:
+    """排序键：档位 → 标题命中数 → 事实卡新旧 → 加权分 → [c039 待审降权] → 原序。
+
+    档位 0（置前）：精确命中（exact，score=99999）——保 id/path 直达契约，仍最前；
+    档位 1（c013 事实优先档）：标题命中 query 的事实卡（kind=='fact' 且 hits>0，
+      仅 MEM_SEARCH_FACT_FIRST 开启时）——排在规则之前，让「服务现在跑在哪」这类
+      事实查询先看到事实卡；未命中的事实卡不进此档（避免任何查询都塞事实卡）；
+    档位 2（置前）：标题命中 query 的规则——保 WO-F2「命中规则标题时规则置前」+
+      c012 防回归（规则 query 的 top1 仍是 rule）；
+    档位 3（候选池）：其余全部——包括只靠 body/topics 沾边被旧逻辑置前的通用规则，
+      它们正是占满 top5 的元凶，进池后按标题命中与加权分竞争，配额再限 ≤2 条。
+    事实卡之间：标题命中数 → updated_at（新的在前，_fact_recency 取负）→ 加权分；
+    非事实卡/未命中事实卡 recency=0，不参与跨类比较。
+    标题命中加权：score×(1+0.20×hits) 参与比较——讲 query 主题的文档越过通用规则
+      浮到池顶；权重小（同词最多 +60%），只改顺序，item["score"] 字段本身不动。
+    c039 待审降权（pending_weight 开时）：同档同命中同加权分下，待审条目
+      （item_state='pending' 或 path 含 /pending/）排在正式条目之后——插在加权分
+      与原序之间，不动 score；开关 MEM_SEARCH_PENDING_WEIGHT=0 时键逐字回退旧形态。
+    """
+    is_rule = item.get("kind") in _RANK_V2_RULE_KINDS
+    is_fact = item.get("kind") == _RANK_V2_FACT_KIND
+    if item.get("exact"):
+        tier = 0
+    elif fact_first and is_fact and hits > 0:
+        tier = 1
+    elif is_rule and hits > 0:
+        tier = 2
+    else:
+        tier = 3
+    weighted = float(item.get("score") or 0.0) * (1.0 + _RANK_V2_TITLE_BONUS * hits)
+    # c043 ③（MEM_SEARCH_RULE_INTENT，默认开）：query 带「规定/必须/能不能/算不算/
+    # 该不该」这类规范意图时，rule/redline 加权——g001 的期望 redline 被「端口」词面
+    # 压过、g003 的派单红线完全没进 top5，都是规则在池里竞争不过闲聊文档。
+    if is_rule and rule_boost != 1.0:
+        weighted *= rule_boost
+    # c043 ②（MEM_SEARCH_PROBE_DOWNWEIGHT，默认开）：probe-*/capabilities 这类
+    # 极短测试会话降权——g003 两条探针靠「在线」两字拿全场最高分霸榜 top1/2。
+    if _c043_on("MEM_SEARCH_PROBE_DOWNWEIGHT") and _is_probe_item(item):
+        weighted *= _PROBE_DOWNWEIGHT
+    recency = _fact_recency(item) if tier == 1 else 0.0
+    # c039 待审降权：极性位统一放在加权分之后、原序之前——正式条目 0、待审条目 1，
+    # 两边都是 6 元组（旧实现正式 5 元组 vs 待审 6 元组，正式条目原序 idx≥2 时
+    # 会与待审的「1」错位比较，待审反而抢前——已修）；开关关时极性恒 0，
+    # 排序与原 5 元组键逐位等价（回滚零行为差异）。
+    polarity = 1 if (pending_weight and _is_pending_item(item)) else 0
+    return (tier, -hits, -recency, -weighted, polarity, idx)
+
+
+def _rank_v2_apply(results: list[dict[str, Any]], query: str, limit: int,
+                   fact_first: bool = False,
+                   pending_weight: bool | None = None) -> list[dict[str, Any]]:
+    """c012 排序 v2 主入口：标题命中加权重排 + top5 kind 配额（纯重排，不改 score）。
+
+    c013 追加：fact_first 开启时，标题命中的事实卡进优先档（规则之前）且 top5
+    事实卡 ≤2（_RANK_V2_FACT_QUOTA），与规则配额同一套两阶段填位。
+    c039 追加：pending_weight（None=读开关 MEM_SEARCH_PENDING_WEIGHT，默认开）开启时，
+    同分待审条目排在正式条目之后——只动顺序，不改 score/结构；=0 完全回退旧排序。
+
+    为什么先重排再配额：配额只看 kind 不看相关性——若原顺序前 5 条全是规则，
+    直接按配额截断会把第 6 名起的无关文档顶进 top5；先按标题命中/加权分重排，
+    让讲 query 主题的文档先到池顶，配额只负责把多余规则/事实卡顺延，补位补的是真候选。
+    两阶段填位：① 前 window(=min(limit,5)) 位执行配额（rule/redline ≤2、fact ≤2），
+    超出的记为「顺延候选」；② window 之后的位次（最多到 limit）按重排顺序补位，
+    顺延规则/事实卡与非规则混序进入；③ 结果总数截断回 limit——超出部分不返回。
+    """
+    if not results:
+        return results
+    if pending_weight is None:
+        pending_weight = _pending_weight_enabled()  # c039：默认开，=0 回退旧排序
+    # c043 ③：规范意图 query 的规则加权（开关 MEM_SEARCH_RULE_INTENT，默认开）
+    rule_boost = (_RULE_INTENT_BOOST
+                  if (_c043_on("MEM_SEARCH_RULE_INTENT") and _rule_intent(query))
+                  else 1.0)
+    rule_gram = _c043_on("MEM_SEARCH_RULE_GRAM")
+
+    def _hits(item: dict[str, Any]) -> int:
+        # c043 ⑥：规则条目的标题命中用全量 gram 计分（8 词预算会截掉「域名/派单」）。
+        hits = _title_hit_count(query, item.get("title") or "")
+        if rule_gram and item.get("kind") in _RANK_V2_RULE_KINDS:
+            hits = max(hits, min(_rule_gram_score(item, query), 5))
+        return hits
+
+    window = min(max(1, limit), _RANK_V2_TOPN)  # 配额窗口=top5（golden recall@5 口径）
+    keyed = sorted(
+        enumerate(results),
+        key=lambda p: _rank_v2_key(p[0], p[1], _hits(p[1]),
+                                  fact_first, pending_weight, rule_boost),
+    )
+    out: list[dict[str, Any]] = []
+    rule_n = 0
+    fact_n = 0
+    for _idx, item in keyed:  # 第一阶段：填配额窗口
+        if len(out) >= window:
+            break
+        is_rule = item.get("kind") in _RANK_V2_RULE_KINDS
+        is_fact = item.get("kind") == _RANK_V2_FACT_KIND
+        if is_rule and rule_n >= _RANK_V2_QUOTA:
+            continue  # 规则配额已满：这条规则顺延，留给第二阶段
+        if is_fact and fact_first and fact_n >= _RANK_V2_FACT_QUOTA:
+            continue  # 事实卡配额已满（仅 fact_first 开启时约束）：顺延
+        out.append(item)
+        if is_rule:
+            rule_n += 1
+        if is_fact:
+            fact_n += 1
+    used = {id(x) for x in out}
+    for _idx, item in keyed:  # 第二阶段：剩余位次按重排顺序补位（含顺延规则/事实卡）
+        if len(out) >= limit:
+            break
+        is_fact = item.get("kind") == _RANK_V2_FACT_KIND
+        # c013：窗口（top5）没填满时，若还有「非事实卡」候选没用过，配额继续
+        # 生效——顺延的事实卡不得从 top5 空位补位（否则 top5 事实卡会 >2，
+        # 占满）；若池里只剩事实卡（候选枯竭），允许事实卡补位，与规则配额
+        # 同一哲学：宁可补位也不丢结果。窗口填满后（位次 6+）顺延事实卡
+        # 正常进入，与规则同权。
+        if (len(out) < window and is_fact and fact_first
+                and fact_n >= _RANK_V2_FACT_QUOTA
+                and any(id(x) not in used and x.get("kind") != _RANK_V2_FACT_KIND
+                        for _, x in keyed)):
+            continue
+        if id(item) in used:
+            continue
+        out.append(item)
+        used.add(id(item))
+    return out
+
+
+# ── c043（2026-12-12）：search 质量 7 修（任务卡 t-20261212-c043）──────────────
+# 依据：overnight/review/search-spotcheck-20261212.md（t-20261212-c042 抽检：
+# 10 条 query 仅 4 相关/1 次相关/5 不相关，6 个问题案例）。7 项修复各自独立开关、
+# 默认开，=0 时逐项回退旧行为；全部是排序/扩词/匹配层改动，不写库、不加 DDL、
+# 不改既有 score 语义（新增 rank/rank_score 字段只在 ⑦ 开时出现）。
+_C043_OFF = ("0", "false", "no", "off")
+
+
+def _c043_on(env_name: str) -> bool:
+    """c043 统一开关读取：未设置=开；0/false/no/off=关（逐项回退旧行为）。"""
+    return os.environ.get(env_name, "1").strip().lower() not in _C043_OFF
+
+
+# ── ① 同一规则多 id 去重（g001：同标题 rule+redline 各占一席）─────────────────
+def _dedupe_title_key(title: str) -> str:
+    """去重键：去前缀标记/尾部括注/空白标点后的标题（仅用于判重，不改展示标题）。"""
+    t = (title or "").strip().lower()
+    t = re.sub(r"^(?:【强制】|\[强制\]|redline[:：]?\s*|rule[:：]?\s*)", "", t)
+    t = re.sub(r"[（(][^）)]{0,16}[）)]\s*$", "", t)  # 尾部括注（state/log 等）
+    return re.sub(r"[\s\-_·:：,，。.;；/]+", "", t)
+
+
+def _dedupe_strength(item: dict[str, Any]) -> tuple[int, float]:
+    """同标题保留哪条：redline 优先，其次 score 高。"""
+    return (1 if item.get("kind") == "redline" else 0, float(item.get("score") or 0.0))
+
+
+def _dedupe_results(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """① 结果层按标题去重：同一条规则只占一席（精确命中 exact 不参与）。
+
+    只对「去标记后长度 ≥6」的标题生效，避免把「端口」「任务」这类短标题误合并；
+    保留位次不变（用更强的一条原位替换），其余重复项删除。
+    """
+    out: list[dict[str, Any]] = []
+    pos: dict[str, int] = {}
+    for r in results:
+        if r.get("exact"):
+            out.append(r)
+            continue
+        key = _dedupe_title_key(r.get("title") or "")
+        if len(key) < 6:
+            out.append(r)
+            continue
+        prev = pos.get(key)
+        if prev is None:
+            pos[key] = len(out)
+            out.append(r)
+        elif _dedupe_strength(r) > _dedupe_strength(out[prev]):
+            out[prev] = r
+    return out
+
+
+# ── ② 探针/测试会话降权（g003：probe-* 会话 1.343 分霸榜 top1/2）──────────────
+_PROBE_DOWNWEIGHT = 0.2
+_PROBE_ID_RE = re.compile(r"(?:^|[/:\s_-])probe[-_]", re.I)
+_PROBE_TITLE_RE = re.compile(r"^(?:只回复|回复两个字|probe|ping|测试会话|test\b)", re.I)
+
+
+def _is_probe_item(item: dict[str, Any]) -> bool:
+    """探针/短测试会话判定：id/source 带 probe-，或极短「只回复…」标题，或 capabilities 测试。"""
+    ident = f"{item.get('id') or ''} {item.get('source') or ''}"
+    title = str(item.get("title") or "").strip()
+    snippet = str(item.get("snippet") or "")
+    if _PROBE_ID_RE.search(ident):
+        return True
+    if _PROBE_TITLE_RE.search(title) and len(snippet) <= 80:
+        return True
+    if "capabilities" in title.lower() and ("会话" in title or "工具" in title):
+        return True
+    return False
+
+
+# ── ③ rule/redline 命中加权（g001/g003/g005/g006 的期望都是规则）──────────────
+_RULE_INTENT_BOOST = 1.5
+_RULE_INTENT_RE = re.compile(
+    r"规定|必须|能不能|可不可以|算不算|该不该|是否|有没有|硬性|红线|规则|要求|允许"
+    r"|会不会|合适|接受|异常|怎么办"
+)
+
+
+def _rule_intent(query: str) -> bool:
+    """query 是否带规范/判定意图（决定是否给 rule/redline 加权）。"""
+    return bool(_RULE_INTENT_RE.search(query or ""))
+
+
+# ── ④ 口语 query 归一化（g004「拍胸脯/没实测」、g006「没动静/三个小时」）────────
+_COLLOQUIAL_GROUPS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (("拍胸脯", "拍脑袋", "没给实测", "没有实测", "没数据", "没前后"),
+     ("实测基线", "收益预估")),
+    (("没动静", "三个小时", "三小时", "3 小时", "没进展"),
+     ("超时", "无进展", "主动介入")),
+)
+_COLLOQUIAL_MAX = 4
+
+
+def _colloquial_terms(query: str, terms: list[str]) -> list[str]:
+    """④ 口语 → 书面同义整词追加到检索词（不删原词、不改 query 原文）。
+
+    只追加整词（如「实测基线」），与 gram 同为 ilike 子串匹配，可同时提升召回与
+    标题命中数；开关 MEM_SEARCH_COLLOQUIAL=0 时原样返回 terms。
+    """
+    if not _c043_on("MEM_SEARCH_COLLOQUIAL"):
+        return terms
+    q = (query or "").lower()
+    extra: list[str] = []
+    for triggers, words in _COLLOQUIAL_GROUPS:
+        if any(t.lower() in q for t in triggers):
+            extra.extend(words)
+    if not extra:
+        return terms
+    out = list(dict.fromkeys(terms))
+    seen = set(out)
+    for w in dict.fromkeys(extra):
+        if w in seen or len(out) >= len(terms) + _COLLOQUIAL_MAX:
+            continue
+        out.append(w)
+        seen.add(w)
+    return out
+
+
+def _match_terms(query: str) -> list[str]:
+    """标题命中/排序用的词表：gram 词 + 口语归一化整词（与 search_personal 同源）。"""
+    return _colloquial_terms(query, _terms(query) or [query])
+
+
+# ── ⑤ 多意图拆分（g010：两句问句只命中一半）──────────────────────────────────
+_INTENT_SPLIT = re.compile(r"[？?；;]+")
+
+
+def _split_intents(query: str) -> list[str]:
+    """按问号/分号拆意图：段长 ≥4 才保留，最多 3 段（性能上界）。"""
+    segs = [s.strip(" ，,。.") for s in _INTENT_SPLIT.split(query or "")]
+    return [s for s in segs if len(s) >= 4][:3]
+
+
+def _multi_intent_search(query: str, limit: int, fn) -> list[dict[str, Any]] | None:
+    """⑤ 多意图检索：每段各查一次，按轮转合并去重；单意图返回 None（走原路径）。
+
+    轮转而不是拼接：两段各自的高分项交替进入，避免第一段占满 limit 把第二段挤掉。
+    """
+    if not _c043_on("MEM_SEARCH_MULTI_INTENT"):
+        return None
+    segs = _split_intents(query)
+    if len(segs) < 2:
+        return None
+    buckets = [fn(seg) for seg in segs]
+    out: list[dict[str, Any]] = []
+    seen: set[Any] = set()
+    depth = 0
+    while len(out) < limit and any(depth < len(b) for b in buckets):
+        for b in buckets:
+            if depth >= len(b):
+                continue
+            it = b[depth]
+            key = it.get("id") or it.get("title") or id(it)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(it)
+            if len(out) >= limit:
+                break
+        depth += 1
+    return out
+
+
+# ── ⑥ 召回缺口：规则 gram 匹配（g005/g006 期望规则完全未召回）─────────────────
+def _query_grams(query: str) -> list[str]:
+    """query 的全量 2-gram/英文词（不截断）：规则匹配用，规则列表小、代价可忽略。"""
+    terms: list[str] = []
+    for run in _CJK_RUN.findall(query or ""):
+        grams = [run] if len(run) == 1 else [run[i : i + 2] for i in range(len(run) - 1)]
+        terms.extend(g for g in grams if g not in _GRAM_STOP)
+    for word in _TERM_SPLIT.split(query or ""):
+        w = word.strip()
+        if w and not _CJK_RUN.fullmatch(w):
+            terms.append(w.lower())
+    return list(dict.fromkeys(terms))
+
+
+def _rule_gram_score(rec: dict[str, Any], query: str) -> int:
+    """规则标题/摘要/项目/topics 与 query 的不同 gram 重合数（≥2 才认命中）。"""
+    blob = " ".join([
+        str(rec.get("title") or ""), str(rec.get("summary") or ""),
+        str(rec.get("project") or ""), " ".join(rec.get("topics") or []),
+    ]).lower()
+    return sum(1 for g in _query_grams(query) if g in blob)
+
+
+def _rule_hit_score(rec: dict[str, Any], query: str, gram: bool = True) -> int:
+    """规则命中分：旧整词命中至少 1；gram 开时取 max(旧命中, gram 重合数)。"""
+    exact = _rule_hit(rec, query)
+    if not gram:
+        return 1 if exact else 0
+    score = _rule_gram_score(rec, query)
+    return max(score, 1) if exact else score
+
+
+# ── ⑦ score 与输出顺序一致性（前端把 score 当排序分展示会误读）───────────────
+def _annotate_order(results: list[dict[str, Any]]) -> None:
+    """⑦ 给最终顺序标注 rank（1 起）与 rank_score（随名次严格递减的展示分）。
+
+    score 仍是召回相关度分（规则条目是规则分），跨条目不可比；rank_score 才是
+    与数组顺序一致的排序分。开关 MEM_SEARCH_ORDER_META=0 时不写这两个字段。
+    """
+    for i, item in enumerate(results):
+        item["rank"] = i + 1
+        item["rank_score"] = round(1.0 / (i + 1), 4)
+
+
 def search(query: str, user_id: str, limit: int = 10, scope: str = "auto", include_pending: bool = False,
            include_conversations: bool = True, include_history: bool = False,
            kind: str = "") -> dict[str, Any]:
+    """检索主入口。MEM_SEARCH_TIMING=1 时（默认关）额外向 app/logs/search-timing.jsonl
+    追加一行分段耗时（粗筛/doc 精排/conv 精排/重排…），供 overnight/review/bench_search_parts.py。"""
+    if not _SEARCH_TIMING:
+        return _search_impl(query, user_id, limit, scope, include_pending,
+                            include_conversations, include_history, kind)
+    stages: dict[str, float] = {}
+    t0 = time.monotonic()
+    try:
+        out = _search_impl(query, user_id, limit, scope, include_pending,
+                           include_conversations, include_history, kind, stages)
+    finally:
+        stages["total_ms"] = round((time.monotonic() - t0) * 1000.0, 1)
+        _timing_flush(stages, query=(query or "")[:80], user_id=user_id, scope=scope)
+    return out
+
+
+def _search_impl(query: str, user_id: str, limit: int = 10, scope: str = "auto", include_pending: bool = False,
+                 include_conversations: bool = True, include_history: bool = False,
+                 kind: str = "", timing: dict[str, float] | None = None) -> dict[str, Any]:
     # 2026-11-30：与 gate 同一套查询清洗（只洗查询，不洗正文；剥前剥后留证）。
     _strip_info = _query_clean.strip(query or "")
     _query_clean.log_strip(_strip_info, "search", "", None)
@@ -987,20 +2007,41 @@ def search(query: str, user_id: str, limit: int = 10, scope: str = "auto", inclu
     scope = (scope or "auto").lower()
     limit = max(1, min(limit, 50))
     kf = (kind or "").strip()
+    # c012：v2 开启时 personal 内部按 _RANK_V2_POOL 扩池——配额要能从 top5 之外
+    # 「顺延补位」，候选池若只有 limit 条，被顺延的规则空出的位次无候选可补，
+    # 「语义文档排 6 名外」依旧无解（实测：扩池前 golden 40 条 top5 零变化）。
+    # 扩池只多取候选、不改打分；最终仍截断回 limit，返回结构不变。
+    _v2_active = (scope != "public" and not kf and _rank_v2_enabled())
+    personal_limit = max(limit, _RANK_V2_POOL) if _v2_active else limit
+
+    def _personal_stage() -> list[dict[str, Any]]:
+        # c043 ⑤：多意图 query（两句问句）分段检索后轮转合并（MEM_SEARCH_MULTI_INTENT，默认开）
+        if _c043_on("MEM_SEARCH_MULTI_INTENT"):
+            merged = _multi_intent_search(
+                query, personal_limit,
+                lambda seg: search_personal(seg, user_id, personal_limit, include_pending,
+                                            include_history, kf, timing))
+            if merged is not None:
+                return merged
+        return search_personal(query, user_id, personal_limit, include_pending,
+                               include_history, kf, timing)
+
     if scope == "personal":
-        results = search_personal(query, user_id, limit, include_pending, include_history, kf)
+        results = _stage(timing, "personal", _personal_stage)
     elif scope == "public":
         results = search_public(query, limit)
     else:
-        personal = search_personal(query, user_id, limit, include_pending, include_history, kf)
+        personal = _stage(timing, "personal", _personal_stage)
         public = search_public(query, limit)
-        results = (personal + public)[:limit]
+        results = (personal + public) if _v2_active else (personal + public)[:limit]
 
     # 规则层：已批准规则优先于普通文档；query 命中时置顶。
     rule_items: list[dict[str, Any]] = []
     if scope != "public":
         try:
-            results, rule_items = _search_rule_results(user_id, query, results, include_history)
+            results, rule_items = _stage(
+                timing, "rules",
+                lambda: _search_rule_results(user_id, query, results, include_history))
         except Exception:
             rule_items = []
 
@@ -1009,14 +2050,34 @@ def search(query: str, user_id: str, limit: int = 10, scope: str = "auto", inclu
     # 并从常规结果里去掉同 id 重复项。失败吞异常，不影响主检索。
     if scope != "public":
         try:
-            _exact = _exact_id_path_hits(query, user_id, limit=3,
-                                         include_pending=include_pending,
-                                         include_history=include_history)
+            _exact = _stage(
+                timing, "exact",
+                lambda: _exact_id_path_hits(query, user_id, limit=3,
+                                            include_pending=include_pending,
+                                            include_history=include_history))
             if _exact:
                 _seen = {h["id"] for h in _exact}
                 results = [*_exact, *(r for r in results if r.get("id") not in _seen)]
         except Exception:
             pass
+
+    # c043 ①：同一规则多 id 去重（同标题只占一席；MEM_SEARCH_DEDUPE=0 逐字回退）
+    if scope != "public" and _c043_on("MEM_SEARCH_DEDUPE"):
+        results = _dedupe_results(results)
+
+    # ── c012 排序 v2（2026-12-11）+ c013 事实卡优先档：标题命中加权 + top5 kind 配额 ──
+    # 为什么在这里：exact 置顶与规则置前都已定型，此刻 results 是「旧排序」的
+    # 完整候选序列（v2 开启时已扩池到 _RANK_V2_POOL）；v2 只做选取顺序的纯重排
+    # （不改 score、不改结构），重排后截断回 limit，放在后续 annotate/隐藏过滤
+    # 之前做，那两段与顺序无关。scope=public 无规则层不动；kind 过滤是用户的
+    # 硬约束（配额不能违背显式指定的 kind），同样跳过。
+    # 回滚：MEM_SEARCH_RANK_V2=0 一键回退旧排序（默认开，注释见 _rank_v2_enabled）；
+    #       c013 事实卡优先档独立开关 MEM_SEARCH_FACT_FIRST=0（默认开，
+    #       注释见 _fact_first_enabled），回退后事实卡与普通文档同档竞争。
+    if _v2_active:
+        results = _stage(timing, "rank",
+                         lambda: _rank_v2_apply(results, query, limit,
+                                               fact_first=_fact_first_enabled()))
 
     # P0（2026-11-19）：文档/会话元数据常常只沾到 query 里的一两个词，
     # 真正「聊过这件事」的会话在 13 万条消息里。单独给一栏会话命中，
@@ -1024,17 +2085,20 @@ def search(query: str, user_id: str, limit: int = 10, scope: str = "auto", inclu
     conversation_hits: list[dict[str, Any]] = []
     if include_conversations and scope != "public" and len((query or "").strip()) >= 2:
         try:
-            conversation_hits = conv_search(
-                query, user_id=user_id, limit=5, context=0
-            ).get("matches", [])
+            _hits = _stage(timing, "conv_search",
+                           lambda: conv_search(query, user_id=user_id, limit=5, context=0))
+            conversation_hits = _hits.get("matches", [])
         except Exception:
             conversation_hits = []
     # 版本管理 B 档（2026-11-29 用户定）：命中项就地标「是否当前版 / 后面还有更新的」。
     # 标注失败不影响检索出结果——版本层是附加信息，不能把主链路拖挂。
     if scope != "public":
         try:
+            _t0 = time.monotonic() if timing is not None else 0.0
             with _conn(MEM_DSN) as vc:
                 _doc_version.annotate(vc, user_id, results + rule_items)
+            if timing is not None:
+                timing["annotate_ms"] = timing.get("annotate_ms", 0.0) + (time.monotonic() - _t0) * 1000.0
         except Exception:
             pass
 
@@ -1052,6 +2116,11 @@ def search(query: str, user_id: str, limit: int = 10, scope: str = "auto", inclu
             rule_items = [r for r in rule_items
                           if str(r.get("id") or "") not in _hidden]
 
+    # c043 ⑦：最终顺序标注 rank / rank_score（MEM_SEARCH_ORDER_META=0 时不写字段）
+    if _c043_on("MEM_SEARCH_ORDER_META"):
+        _annotate_order(rule_items)  # 先标规则栏：与 results 共用的对象以 results 名次为准
+        _annotate_order(results)
+
     return {
         "query": query,
         "scope": scope,
@@ -1068,7 +2137,10 @@ def search(query: str, user_id: str, limit: int = 10, scope: str = "auto", inclu
             "默认只出最新一版（被接替的旧条不出现）：is_current=false 表示这条已被新版接替，"
             "新版在 superseded_by；newer 表示同标题后面还有更新的；versions 是同标题条数。"
             "要看历史旧条用 include_history=true。",
-        ],
+        ] + ([
+            "results[].score 是召回相关度分（规则条目为规则分），跨条目不可直接比较；"
+            "数组顺序才是最终排序，展示排序分请用 rank/rank_score。",
+        ] if _c043_on("MEM_SEARCH_ORDER_META") else []),
     }
 
 
@@ -3237,8 +4309,18 @@ def _recall_score(r: dict, now: datetime) -> float:
 
 
 def select_recall(query: str, user_id: str, limit: int = 5,
-                  conversation_id: str = "", include_pending: bool = False) -> list[dict]:
-    """gate 的召回选择：宽召回（每个检索词各查一次）→ 分层 → 加权 → 配额。"""
+                  conversation_id: str = "", include_pending: bool = False,
+                  agent_id: str = "") -> list[dict]:
+    """gate 的召回选择：宽召回（每个检索词各查一次）→ 分层 → 加权 → 配额。
+
+    agent_id（A1 / t-20261217-50e7d7）：传入时按实体记忆 scope 过滤 mem.doc 条目
+    （agents/<id>/、shared/、公共三层，见 app.agent_entity），并用向量层在 scope 子集内
+    补召回，避免私有记忆被公共记忆挤出 topk。空 = 不过滤（旧行为，回归口径）。
+    """
+    scope_keys = None
+    if (agent_id or "").strip():
+        from .agent_entity import path_in_scope, scope_prefixes
+        scope_keys = scope_prefixes(agent_id)
     q = (query or "").strip()
     if not q:
         return []
@@ -4017,6 +5099,19 @@ def gate(query: str, user_id: str, source: str = "gate", conversation_id: str = 
                 context = context + "\n".join(_lines)
         except Exception:
             pass  # 欠账提示失败绝不能影响本轮检索
+        # c023（2026-12-11 P0）：平台事实卡（命中服务名才查，最多 3 条；未命中不加字段）。
+        platform_facts: list[dict[str, Any]] = []
+        try:
+            platform_facts = _platform_facts(user_id, q)
+            if platform_facts:
+                _flines = ["", "## 平台事实卡（platform_facts · 服务现状以此为准，旧文档可能已 supersede）"]
+                for _f in platform_facts:
+                    _flines.append(f"- {_f.get('title')}  |  {_f.get('id')}")
+                    if _f.get("snippet"):
+                        _flines.append(f"  {_f.get('snippet')}")
+                context = context + "\n".join(_flines)
+        except Exception:
+            pass  # 事实卡失败绝不能影响本轮检索
         lap = _lap("assemble", lap)
         latency = _gate_elapsed_ms(t0)
         structured = sum(1 for r in merged if r.get("recall_mode") == "structured")
@@ -4051,13 +5146,17 @@ def gate(query: str, user_id: str, source: str = "gate", conversation_id: str = 
                             "用了历史会话兜底，至今没有 decision/rule 回写。"
                             "请先用 remember(kind='decision'|'rule', anchor=...) 沉淀上一轮结论，"
                             "再继续本任务（文档飞轮第 4 步，不可跳过）。")
-        return {"ok": True, "trace_id": trace, "query": q, "count": len(merged),
-                "rule_count": len(rule_items), "rules": rule_items,
-                "recall_mode": recall_mode, "fallback_used": fallback,
-                "extract_hint": extract_hint, "stale_writeback": bool(stale),
-                "results": merged, "context": context,
-                "query_strip": _query_clean.summary(_strip_info),
-                "project_reads": {k: proj.get(k) for k in ("matched", "project", "hits", "reads")}}
+        _gate_out = {"ok": True, "trace_id": trace, "query": q, "count": len(merged),
+                     "rule_count": len(rule_items), "rules": rule_items,
+                     "recall_mode": recall_mode, "fallback_used": fallback,
+                     "extract_hint": extract_hint, "stale_writeback": bool(stale),
+                     "results": merged, "context": context,
+                     "query_strip": _query_clean.summary(_strip_info),
+                     "project_reads": {k: proj.get(k) for k in ("matched", "project", "hits", "reads")}}
+        if platform_facts:  # c023：命中服务名才加，未命中保持原响应结构（键与顺序不变）
+            _gate_out["platform_facts"] = platform_facts
+            _gate_out["hints"] = ["平台现状以 platform_facts 为准，旧文档可能已 supersede"]
+        return _gate_out
     except Exception as e:
         latency = _gate_elapsed_ms(t0)
         log_id = _gate_log(user_id, source, conversation_id, turn, q, merged, len(context),
@@ -4514,10 +5613,84 @@ def _render_fast_rule_block(items: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+# ── c023（2026-12-11 P0）：gate 平台事实卡注入 ─────────────────────────────
+# 病根：gate 只返回 rule/redline；AI 问「buildd 怎么部署」时拿不到
+# facts/services/buildd.md，只能按旧文档瞎搞（buildd 折腾 2 小时的另一面）。
+# 修法：query 命中服务名（_GATE_FACT_SERVICES）→ 查 mem.doc kind='fact'
+# 且 path like 'facts/%'、title/body 含该服务名，最多 3 条，作为独立段
+# platform_facts 返回 + hints 一条；未命中服务名不加任何字段（保持原响应结构）。
+# 回滚：MEM_GATE_FACTS=0 → gate 不查事实卡，响应回到原结构（纯读路径，
+# 不写库、不改 score、不改原有字段与顺序，回滚无数据副作用）。
+_GATE_FACT_SERVICES = ("buildd", "mem", "panel", "guoxue", "xprobe",
+                       "kuboard", "postgres", "pg", "k3s", "vip")
+_GATE_FACTS_LIMIT = 3        # 最多返回条数（延迟护栏：单次查询 limit 3）
+_GATE_FACTS_SNIPPET = 300    # body 摘要字数
+
+
+def _gate_facts_enabled() -> bool:
+    """开关 MEM_GATE_FACTS（c023）：默认 1（开）；=0/false/no/off 完全回退。
+
+    回滚步骤：set MEM_GATE_FACTS=0 后重启/重载服务即可。
+    """
+    return os.environ.get("MEM_GATE_FACTS", "1").strip().lower() not in (
+        "0", "false", "no", "off",
+    )
+
+
+def _gate_hit_service(query: str) -> str | None:
+    """query 命中的第一个服务名（大小写不敏感子串）；未命中返回 None。
+
+    表序即优先级：buildd/mem/panel/guoxue/xprobe/kuboard/postgres/pg/k3s/vip。
+    子串口径（而非分词）：服务名都是专有名词；误命中的代价由 SQL 侧
+    kind='fact' + path like 'facts/%' + 正文含服务名三层兜住，结果集天然很小。
+    """
+    q = (query or "").lower()
+    for svc in _GATE_FACT_SERVICES:
+        if svc in q:
+            return svc
+    return None
+
+
+def _platform_facts(user_id: str, query: str,
+                    limit: int = _GATE_FACTS_LIMIT) -> list[dict[str, Any]]:
+    """命中服务名 → facts/ 事实卡（最多 limit 条；id/title/body 300 字摘要/verified_at）。
+
+    查询失败/未命中/开关关 一律返回 []——事实卡是增益段，绝不能把 gate 拖死
+    （与 core 注入同口径：except 吞掉，只降级不炸）。
+    """
+    svc = _gate_hit_service(query)
+    if not svc or not _gate_facts_enabled():
+        return []
+    try:
+        with _conn(MEM_DSN) as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    "select path, title, body, updated_at from mem.doc "
+                    "where user_id=%(uid)s and kind='fact' and path like 'facts/%%' "
+                    "and (title ilike %(svc)s or body ilike %(svc)s) "
+                    "order by updated_at desc limit %(lim)s",
+                    {"uid": user_id, "svc": f"%{svc}%",
+                     "lim": max(1, min(int(limit), 10))},
+                )
+                rows = cur.fetchall()
+    except Exception:
+        return []
+    out: list[dict[str, Any]] = []
+    for path, title, body, at in rows:
+        out.append({
+            "id": path,
+            "title": title or "",
+            "snippet": _snippet(body or "", _GATE_FACTS_SNIPPET),
+            "verified_at": at.isoformat() if at else None,
+        })
+    return out
+
+
 def gate_fast(query: str, user_id: str, source: str = "gate", conversation_id: str = "",
               role: str = "user", limit: int = 5, include_pending: bool = False,
               log_sink: dict | None = None, *, tool: str = "",
-              post: str = "", agent_id: str = "") -> dict:
+              post: str = "", agent_id: str = "",
+              chain: list[str] | None = None) -> dict:
     """L1 快车道：只出索引（规则全文截断 + 事项卡 + 文档标题/描述/路径）。"""
     t0 = time.monotonic()
     stages: dict[str, int] = {}
@@ -4585,6 +5758,14 @@ def gate_fast(query: str, user_id: str, source: str = "gate", conversation_id: s
         docs = []
     lap = _lap("docs", lap)
 
+    # c023（2026-12-11 P0）：平台事实卡——命中服务名才查（最多 3 条，延迟护栏）。
+    platform_facts: list[dict[str, Any]] = []
+    try:
+        platform_facts = _platform_facts(user_id, q)
+    except Exception:
+        platform_facts = []  # 事实卡失败不能把 gate 拖死
+    lap = _lap("facts", lap)
+
     # 索引状态快照（2026-11-30 要）：空召回到底是「真没料」还是「索引没建好/查询失败」，
     # 必须随每轮结果一起回传，事后不用猜时序。
     index_state: dict[str, Any] = {"ready": False, "docs": 0, "age_ms": None}
@@ -4625,6 +5806,12 @@ def gate_fast(query: str, user_id: str, source: str = "gate", conversation_id: s
             lines.append(f"- [{d.get('kind')}] {d.get('title')}  |  {d.get('id')}")
             if d.get("snippet"):
                 lines.append(f"  {d.get('snippet')}")
+    if platform_facts:
+        lines += ["", "## 平台事实卡（platform_facts · 服务现状以此为准，旧文档可能已 supersede）"]
+        for _f in platform_facts:
+            lines.append(f"- {_f.get('title')}  |  {_f.get('id')}")
+            if _f.get("snippet"):
+                lines.append(f"  {_f.get('snippet')}")
     if not rules and not issue and not docs:
         lines += ["", "（本轮索引无命中：换关键词再 gate 一次，或直接 doc_get 精确路径。）"]
 
@@ -4656,7 +5843,7 @@ def gate_fast(query: str, user_id: str, source: str = "gate", conversation_id: s
     stages["log"] = _gate_elapsed_ms(lap)
     if log_sink is not None:
         log_sink["id"] = log_id
-    return {
+    out = {
         "ok": True, "trace_id": trace, "query": q, "mode": "fast",
         "count": len(docs), "rule_count": len(rules), "rules": shown_rules,
         "issue": ({"issue_id": issue.get("issue_id"), "path": issue.get("path"),
@@ -4669,6 +5856,10 @@ def gate_fast(query: str, user_id: str, source: str = "gate", conversation_id: s
         "protocol": "gate(fast) 只出索引 → 需要正文再 doc_get(path) → 收尾 remember + review(pass)",
         "project_reads": {k: proj.get(k) for k in ("matched", "project", "hits", "reads")},
     }
+    if platform_facts:  # c023：命中服务名才加，未命中保持原响应结构（键与顺序不变）
+        out["platform_facts"] = platform_facts
+        out["hints"] = ["平台现状以 platform_facts 为准，旧文档可能已 supersede"]
+    return out
 
 
 # ---------------------------------------------------------------------------
