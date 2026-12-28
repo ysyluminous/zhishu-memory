@@ -32,6 +32,10 @@ tmp/
 .workbuddy/
 .pi-*/
 
+# 本地评审/隔夜产物（2026-12-28）：草稿与调研记录一律落 D:/temp/ai/<项目>/，不进仓库
+overnight/
+review/
+
 # 本地备份/快照（历史里有教训：备份目录混进过仓库）
 backup-*/
 backup-*
