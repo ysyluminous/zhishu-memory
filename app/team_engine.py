@@ -30,13 +30,13 @@ from urllib.request import Request as UrlRequest, urlopen
 
 from starlette.requests import Request
 
-from . import llm_config, team_crew, team_ws
+from . import context_engine, context_p1, goals, llm_config, model_router, team_crew, team_ws
 from .config import DEFAULT_USER, MEM_DSN
 from .console import _conn, _one, _rows
 from .json_out import SafeJSONResponse as JSONResponse
 from .task_board import _exec
 
-log = logging.getLogger("dsh-zhishu-memory.team_engine")
+log = logging.getLogger("zhishu-memory.team_engine")
 
 TZ = timezone(timedelta(hours=8))
 
@@ -54,9 +54,18 @@ def _endpoint() -> llm_config.Endpoint | None:
 
 
 def _chat(system: str, user: str, max_tokens: int = 2400,
-          timeout: float = 180.0) -> str:
-    """OpenAI 兼容补全。推理模型 reasoning token 与正文共享预算：先 low 档，
-    正文为空（被推理吃光）时预算加倍重试一次，仍空则抛错由调用方降级。"""
+          timeout: float = 180.0, model_chain: list[dict[str, Any]] | None = None,
+          return_meta: bool = False):
+    """OpenAI 兼容补全。
+
+    model_chain 非空时走统一 ModelRouter（多供应商 + 失败降级），return_meta=True
+    返回 (content, meta)（实际命中的 model/vendor/fallback_from 供 task_run_log 记账）。
+    未传 model_chain 保持旧行为（默认端点，供旧调用与离线测试兼容）。
+    """
+    if model_chain:
+        res = model_router.complete_chain(model_chain, system, user,
+                                          max_tokens=max_tokens, timeout=timeout)
+        return (res.get("content", ""), res) if return_meta else res.get("content", "")
     ep = _endpoint()
     if not ep or not ep.configured:
         raise RuntimeError("未配置 LLM 端点（llm_vendor/环境变量/registry 均无默认）")
@@ -93,6 +102,9 @@ def _chat(system: str, user: str, max_tokens: int = 2400,
             last = f"响应结构异常：{str(data)[:200]}"
             continue
         if content.strip():
+            if return_meta:
+                return content, {"model": ep.model, "model_pk": "",
+                                 "vendor_key": "", "fallback_from": None}
             return content
         usage = data.get("usage") or {}
         last = (f"空正文（budget={budget} finish="
@@ -234,6 +246,7 @@ _QUERY_TASKISH = re.compile(
     r"(创建|新建|生成|写一[个份]|做一[个份]|执行|运行|部署|修复|改一|安排|派发)")
 _QUERY_NOT_OURS = re.compile(r"(文档|资料|报告|网页|搜索|检索)")
 _QUERY_TARGETS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("goals", re.compile(r"(目标|goal)", re.I)),
     ("member", re.compile(r"(成员|员工|花名册|名单|同事)")),
     ("post", re.compile(r"(岗位|职能|角色)")),
     ("cards", re.compile(r"(任务卡|卡片|卡\b|task)", re.I)),
@@ -275,6 +288,21 @@ def team_query(user_id: str, q: str, limit: int = 20) -> dict[str, Any]:
     """查询任务卡 / 岗位 / 成员。全部走确定性 SQL，返回精简结构供群聊渲染。"""
     target = parse_query_intent(q) or "cards"
     lim = max(1, min(int(limit), 50))
+    if target == "goals":
+        # 目标查询：去掉查询/对象词后按关键词查；去掉为空则列全部
+        kw = re.sub(r"(查询|查一下|查看|列出|列一下|有哪些|多少|目标|goals?|进度|状态|"
+                    r"清单|列表|的|吗|呢|[？?，。\s])", "", q, flags=re.I).strip()
+        if kw:
+            res = goals.goal_query(user_id, kw, lim)
+        else:
+            res = goals.goal_list(user_id, limit=lim)
+        items = [{"id": g["id"], "title": g["title"], "status": g["status"],
+                  "progress": g["progress"], "task_count": g["task_count"],
+                  "done_count": g["done_count"], "main_card": g["main_card"],
+                  "updated_at": g.get("updated_at", "")}
+                 for g in (res.get("goals") or [])]
+        return {"ok": True, "query": q, "target": target, "count": len(items),
+                "items": items}
     if target == "post":
         rows = _rows("""select p.id, p.name, p.role, p.bound_tool, p.enabled,
                                p.duties, p.rules_refs, p.context_pack_path,
@@ -359,11 +387,16 @@ def render_query_reply(res: dict[str, Any], max_lines: int = 20) -> str:
     """把 team_query 的结果渲染成群聊可读文本（不含密钥，可安全入消息流）。"""
     target = str(res.get("target") or "cards")
     items = list(res.get("items") or [])
-    head = {"cards": "任务卡", "post": "岗位", "member": "成员"}.get(target, "记录")
+    head = {"cards": "任务卡", "post": "岗位", "member": "成员",
+            "goals": "目标"}.get(target, "记录")
     if not items:
         return f"查过了：当前没有{head}记录。"
     lines = [f"查到 {len(items)} 条{head}："]
-    if target == "post":
+    if target == "goals":
+        for x in items[:max_lines]:
+            lines.append(f"- {x['id']} [{x['status']}] {x['title']}"
+                         f"（进度 {x['progress']}%，{x['done_count']}/{x['task_count']} 卡）")
+    elif target == "post":
         for x in items[:max_lines]:
             members = "、".join(x.get("members") or []) or "暂无成员"
             refs = x.get("rules_refs") or []
@@ -599,18 +632,19 @@ def member_detail(user_id: str, member_ref: str) -> dict[str, Any]:
 # ── Manager 意图判定 ────────────────────────────────────────────────────────
 
 _INTENT_SYSTEM = (
-    "你是团队负责人阿统，正在群里和成员对话。用户消息可能是一项需要拆解执行的任务，"
-    "也可能是闲聊/问答/澄清。请判断意图并直接给出给用户看的中文回复："
+    "你是团队负责人阿统，正在群里和成员对话。用户消息可能是一项需要拆解执行的任务、"
+    "一个需要跨多轮持续推进的长期目标，也可能是闲聊/问答/澄清。请判断意图并直接给出给用户看的中文回复："
+    "需要长期持续推进的目标（明确说长期目标/跨多轮/持续跟踪/长期推进/反复复盘迭代） → intent=goal（用 title 给一句话目标标题）；"
     "需要拆解执行的具体目标 → intent=task（并用 title 给一句话任务标题）；"
     "否则 → intent=chat。只输出一个 JSON 对象："
-    '{"intent":"task|chat","reply":"给用户的中文回复","title":"仅 task 时填"}，不要输出多余文字。')
+    '{"intent":"goal|task|chat","reply":"给用户的中文回复","title":"仅 goal/task 时填"}，不要输出多余文字。')
 
 
 def _parse_intent(raw: str) -> tuple[str, str, str]:
     """从模型输出解析 (intent, reply, title)；无法解析时保守归 chat。"""
     obj = _pick_json(raw) or {}
     intent = str(obj.get("intent") or "").strip().lower()
-    if intent not in ("task", "chat"):
+    if intent not in ("task", "chat", "goal"):
         intent = "chat"
     return intent, str(obj.get("reply") or "").strip(), str(obj.get("title") or "").strip()
 
@@ -630,10 +664,12 @@ _BRIEF_SYSTEM = (
     "不要编造用户没提的事实，保持中文。")
 
 
-def _make_brief(goal: str, ctx: str = "") -> dict[str, Any]:
+def _make_brief(goal: str, ctx: str = "", model_chain: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     try:
         user = f"{ctx}\n\n{goal}" if ctx.strip() else goal
-        obj = _pick_json(_chat(_BRIEF_SYSTEM, user, max_tokens=2000)) or {}
+        raw = (_chat(_BRIEF_SYSTEM, user, max_tokens=2000, model_chain=model_chain)
+               if model_chain else _chat(_BRIEF_SYSTEM, user, max_tokens=2000))
+        obj = _pick_json(raw) or {}
     except Exception:  # noqa: BLE001
         obj = {}
     brief = {
@@ -695,29 +731,64 @@ def _match_assignee(name: str, user_id: str) -> tuple[str, str]:
 
 
 def spawn_task_flow(room_id: str, user_id: str, goal: str, title: str,
-                    sender: str = "", ctx: str = "") -> dict[str, Any]:
+                    sender: str = "", ctx: str = "",
+                    goal_id: str = "", model_policy: dict[str, Any] | None = None) -> dict[str, Any]:
     """建主任务 → LLM 拆 DAG 子卡 → 依赖边 → 就绪节点派单 → 群聊回执。
 
     sender/ctx：接待 boss 员工的花名与自有上下文（多老大并行时各记各的，
     不串味）；缺省沿用 MANAGER_NAME，老调用方行为不变。
+    goal_id：非空时主卡与所有子卡都挂到该长期目标（mem.collab_task.goal_id）。
+    model_policy：{primary: mdl-*|alias, fallbacks?: [...]}；主卡/子卡 want_model
+                  统一存 canonical model_pk，规划/拆解也走该模型链（失败自动降级）。
     """
     from .collab import rel_link, task_create, dispatch, _event  # 局部导入避免循环
 
     who = (sender or "").strip() or MANAGER_NAME
-    brief = _make_brief(goal, ctx)
+    gid = (goal_id or "").strip()
+    model_chain = None
+    primary_model: dict[str, Any] | None = None
+    canonical_policy: dict[str, Any] | None = None
+    want_model = ""
+    if isinstance(model_policy, dict) and (model_policy.get("primary") or model_policy.get("fallbacks")):
+        refs = []
+        if model_policy.get("primary"):
+            refs.append(str(model_policy["primary"]))
+        refs.extend(model_router._parse_refs(model_policy.get("fallbacks")))
+        mr = model_router.resolve_chain(user_id, explicit_refs=refs)
+        if not mr.get("ok"):
+            raise ValueError(mr.get("error") or "模型不可用")
+        model_chain = mr["chain"]
+        primary_model = mr["primary"]
+        canonical_policy = mr["policy"]
+        want_model = str(primary_model.get("model_pk") or "")
+    brief = _make_brief(goal, ctx, model_chain=model_chain)
+    if canonical_policy:
+        brief["model_policy"] = canonical_policy
     main = task_create(title=title[:200], kind="task", requirement=goal,
-                       brief=brief, template="v1", user_id=user_id)
+                       brief=brief, template="v1", goal_id=gid,
+                       want_model=want_model, user_id=user_id)
     main_id = str(main["id"])
 
     nodes_raw: list[dict[str, Any]] = []
+    aff_route: dict[str, Any] = {}
     try:
+        aff_route = context_p1.affinity_route(user_id, f"{title}\n{goal}") or {}
+    except Exception:  # noqa: BLE001
+        aff_route = {}
+    aff_hint = ""
+    if aff_route.get("post_id"):
+        aff_hint = (f"\n\n相关岗位记忆命中（按最高值/标签亲和）：岗位 {aff_route.get('post_id')} "
+                    f"{aff_route.get('post_name') or ''}，员工 {aff_route.get('crew_id') or '同岗位空闲员工'}；"
+                    "匹配到相关经验的节点请优先给该岗位/员工。")
+    try:
+        plan_prompt = (f"候选：{_candidate_names(user_id)}\n\n"
+                       f"你自己的历史工作记录：\n{ctx or '（无）'}\n\n"
+                       f"任务：{title}\n{goal}{aff_hint}")
+        plan_raw = (_chat(_PLAN_SYSTEM, plan_prompt, max_tokens=2400, model_chain=model_chain)
+                    if model_chain else _chat(_PLAN_SYSTEM, plan_prompt, max_tokens=2400))
         # 计划契约是 JSON 数组，必须用 _pick_array：_pick_json 只抽对象，
         # 用在数组上会永远落空 → 拆节点静默退化成单节点。
-        arr = _pick_array(_chat(_PLAN_SYSTEM,
-                                 f"候选：{_candidate_names(user_id)}\n\n"
-                                 f"你自己的历史工作记录：\n{ctx or '（无）'}\n\n"
-                                 f"任务：{title}\n{goal}",
-                                 max_tokens=2400)) or []
+        arr = _pick_array(plan_raw) or []
         if isinstance(arr, list):
             nodes_raw = [x for x in arr if isinstance(x, dict)][:8]
     except Exception:  # noqa: BLE001
@@ -729,6 +800,8 @@ def spawn_task_flow(room_id: str, user_id: str, goal: str, title: str,
     for i, n in enumerate(nodes_raw):
         nt = str(n.get("title") or f"步骤{i + 1}")[:120]
         want_ai, want_post = _match_assignee(str(n.get("assignee") or ""), user_id)
+        if not want_post and not want_ai and aff_route.get("post_id"):
+            want_post = str(aff_route["post_id"])
         sub_brief = {
             "background": brief["background"][:600],
             "goal": nt,
@@ -737,10 +810,12 @@ def spawn_task_flow(room_id: str, user_id: str, goal: str, title: str,
             "parent": main_id,
             "template_version": "v1",
         }
+        if canonical_policy:
+            sub_brief["model_policy"] = canonical_policy
         sub = task_create(title=nt, kind="task", capability=str(n.get("assignee") or ""),
                           requirement=goal, parent_card=main_id, brief=sub_brief,
                           want_ai=want_ai, want_post=want_post, template="v1",
-                          user_id=user_id)
+                          goal_id=gid, want_model=want_model, user_id=user_id)
         sid = str(sub["id"])
         deps = [int(d) for d in (n.get("deps") or []) if isinstance(d, int) and 0 <= d < i]
         for d in deps:
@@ -761,14 +836,48 @@ def spawn_task_flow(room_id: str, user_id: str, goal: str, title: str,
                 log.exception("dispatch failed %s", m["id"])
     _event("note", from_ai=who, task_id=main_id,
            payload={"kind": "team.spawn", "nodes": len(made),
-                    "dispatched": dispatched}, user_id=user_id)
+                    "dispatched": dispatched, "affinity": aff_route or None}, user_id=user_id)
 
     ack = (f"收到。「{title}」已建卡 {main_id}，拆成 {len(made)} 个节点："
            + "；".join(f"{x['title']}→{x['assignee'] or '自动选'}" for x in made[:8])
-           + (f"。已派 {len(dispatched)} 个。" if dispatched else "。"))
+           + (f"。已派 {len(dispatched)} 个。" if dispatched else "。")
+           + (f" 模型：{primary_model.get('label') or primary_model.get('model')}（{primary_model.get('vendor_key')}）"
+              f" id={primary_model.get('model_pk')}；失败按模型链自动降级。" if primary_model else "")
+           + (f" 已纳入长期目标 {gid}，可持续推进。" if gid else ""))
     message_insert(room_id, user_id, who, "ai", ack, task_id=main_id)
     return {"ok": True, "created": main_id, "nodes": made, "dispatched": dispatched,
-            "sender": who}
+            "sender": who, "goal_id": gid,
+            "model": primary_model, "model_policy": canonical_policy}
+
+
+def _start_goal_flow(room: str, uid: str, text: str, title: str, sender: str,
+                     ctx: str, owner_post: str = "",
+                     model_policy: dict[str, Any] | None = None) -> dict[str, Any]:
+    """群聊识别到长期目标：先立目标（mem.goal）再建卡拆 DAG 并挂到目标，记账一轮。"""
+    started = time.monotonic()
+    gmeta: dict[str, Any] = {"source": "team_chat"}
+    if isinstance(model_policy, dict) and model_policy:
+        gmeta["model_policy"] = model_policy
+    g = goals.goal_create(
+        title=(title or text[:60])[:200],
+        objective=text[:8000],
+        description="由团队群聊识别为长期目标并自动建卡推进",
+        owner_post=owner_post,
+        room_id=room,
+        meta=gmeta,
+        user_id=uid,
+    )
+    gid = str(g["goal"]["id"])
+    f = spawn_task_flow(room, uid, text, title or text[:40], sender=sender, ctx=ctx,
+                        goal_id=gid, model_policy=model_policy)
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    goals.goal_record_turn(gid, time_ms=elapsed_ms, user_id=uid)
+    try:
+        goals.goal_update(gid, main_card=str(f.get("created") or ""), user_id=uid)
+    except Exception:  # noqa: BLE001 —— 主卡回填失败不影响建卡
+        log.exception("goal main_card backfill failed id=%s", gid)
+    f["goal_id"] = gid
+    return f
 
 
 def advance(main_id: str, user_id: str | None = None) -> dict[str, Any]:
@@ -819,23 +928,62 @@ def _doc_excerpt(path: str, uid: str, max_chars: int = 2500) -> str:
     return ""
 
 
-def build_worker_context(task: dict[str, Any], uid: str) -> str:
-    """该 AI 的记忆包：岗位职责前提块 + rules_refs/context_pack/handover 文档正文
-    + 同主任务下上游 done 卡的交付摘要。这是「各 AI 带自己的记忆」的落点。"""
+def build_worker_context_parts(task: dict[str, Any], uid: str) -> list[dict[str, Any]]:
+    """该 AI 的记忆包（分类版）：岗位职责/规则/文档/统一 ctx_item/检查点/上游交付摘要。
+
+    上下文归一 P0：新增 ctx_item（post/crew/task/goal scope）与统一 ctx_snapshot 检查点；
+    表未迁移或查询失败自动回退原有岗位记忆（不阻断执行）。
+    """
     from .collab import role_preflight_block
-    parts: list[str] = []
+    parts: list[dict[str, Any]] = []
     post = _post_of(task, uid)
     if post:
         block = role_preflight_block(post)
         if block:
-            parts.append(block)
+            parts.append({"category": "post_pack", "text": block, "label": "role_preflight"})
         for ref in (post.get("rules_refs") or []):
             if isinstance(ref, dict) and ref.get("path"):
-                parts.append(_doc_excerpt(str(ref["path"]), uid, 1200))
+                doc = _doc_excerpt(str(ref["path"]), uid, 1200)
+                if doc:
+                    parts.append({"category": "rules", "text": doc, "label": str(ref["path"])})
         if post.get("context_pack_path"):
-            parts.append(_doc_excerpt(str(post["context_pack_path"]), uid, 3000))
+            doc = _doc_excerpt(str(post["context_pack_path"]), uid, 3000)
+            if doc:
+                parts.append({"category": "post_pack", "text": doc, "label": "context_pack"})
         if post.get("handover_doc_path"):
-            parts.append(_doc_excerpt(str(post["handover_doc_path"]), uid, 2000))
+            doc = _doc_excerpt(str(post["handover_doc_path"]), uid, 2000)
+            if doc:
+                parts.append({"category": "checkpoint", "text": doc, "label": "handover_doc"})
+    # 统一 ctx_item（最高值预算选中；未迁移返回空）
+    try:
+        post_id = str((post or {}).get("id") or task.get("want_post") or "")
+        sel = context_engine.load_items_for_scope(
+            uid, post_id=post_id, crew_id=str(task.get("crew_id") or ""),
+            task_id=str(task.get("id") or ""), goal_id=str(task.get("goal_id") or ""),
+            query=f"{task.get('title') or ''} {task.get('requirement') or ''}",
+            budget_tokens=2400,
+        )
+        for it in (sel.get("selected") or []):
+            text = context_engine.render_ctx_item(it)
+            if text:
+                parts.append({
+                    "category": context_engine.category_for_ctx_type(it.get("ctx_type")),
+                    "text": text, "label": f"ctx_item:{it.get('id')}",
+                })
+    except Exception:  # noqa: BLE001
+        log.debug("worker ctx_item load skipped", exc_info=True)
+    # 统一检查点（按 goal 优先，其次当前 task；未迁移/无快照返回空）
+    try:
+        cp = None
+        if task.get("goal_id"):
+            cp = context_engine.get_latest_checkpoint(uid, surface="task", goal_id=str(task.get("goal_id") or ""))
+        if not cp and task.get("id"):
+            cp = context_engine.get_latest_checkpoint(uid, surface="task", task_id=str(task.get("id") or ""))
+        cp_text = str((cp or {}).get("summary_text") or "").strip()
+        if cp_text:
+            parts.append({"category": "checkpoint", "text": "【上下文检查点】\n" + cp_text, "label": "ctx_snapshot"})
+    except Exception:  # noqa: BLE001
+        log.debug("worker checkpoint load skipped", exc_info=True)
     # 上游交付（同主卡下已 done 的子卡，按 id 排序取最近 3 张）
     main_id = str(task.get("parent_card") or "")
     if main_id:
@@ -846,8 +994,16 @@ def build_worker_context(task: dict[str, Any], uid: str) -> str:
             if str(r["id"]) == str(task["id"]):
                 continue
             anchor = str(r.get("anchor") or "")[:600]
-            parts.append(f"\n【上游交付 {r['id']}·{r['title']}】\n{anchor}")
-    return "\n".join(p for p in parts if p)
+            parts.append({"category": "checkpoint",
+                          "text": f"\n【上游交付 {r['id']}·{r['title']}】\n{anchor}",
+                          "label": f"upstream:{r['id']}"})
+    return parts
+
+
+def build_worker_context(task: dict[str, Any], uid: str) -> str:
+    """该 AI 的记忆包（字符串兼容接口）：由 build_worker_context_parts 拼成。"""
+    parts = build_worker_context_parts(task, uid)
+    return "\n".join(str(p.get("text") or "") for p in parts if str(p.get("text") or "").strip())
 
 
 _RUN_SYSTEM = (
@@ -884,25 +1040,87 @@ def run_node(task_id: str, user_id: str | None = None,
         aid = str((t2 or {}).get("ai_id") or "")
     st = str((_one("select state from mem.collab_task where user_id=%s and id=%s",
                    (uid, task_id)) or {}).get("state") or "")
+    t_cur = _one("select * from mem.collab_task where user_id=%s and id=%s", (uid, task_id)) or t
+    mr = model_router.resolve_chain(uid, task=t_cur, roster_ai=aid)
+    if not mr.get("ok"):
+        return {"ok": False, "error": mr.get("error") or "模型路由失败",
+                "id": task_id, "model_error": True}
+    model_chain = mr["chain"]
+    prim = mr["primary"]
     if st == "dispatched":
-        c = claim(task_id, aid, uid, via="team_engine")
+        c = claim(task_id, aid, uid, via="team_engine",
+                  model=str(prim.get("model") or ""), vendor=str(prim.get("vendor_key") or ""))
         if not c.get("ok"):
             return {"ok": False, "error": c.get("error") or "认领失败", "id": task_id}
-    mem = build_worker_context(t, uid)
+    ctx_parts = build_worker_context_parts(t, uid)
+    mem = "\n".join(str(p.get("text") or "") for p in ctx_parts if str(p.get("text") or "").strip())
     goal = f"团队目标：{t.get('requirement') or ''}\n本节点：{t.get('title') or ''}\n" \
            f"验收：{json.dumps((t.get('brief') or {}).get('acceptance') or [], ensure_ascii=False)}"
     user_prompt = (f"{mem}\n\n{'=' * 24}\n{goal}" if mem else goal)
-    content = _chat(_RUN_SYSTEM, user_prompt, max_tokens=6000)
+    prompt_parts = [{"category": "rules", "text": _RUN_SYSTEM}]
+    prompt_parts.extend(p for p in ctx_parts if isinstance(p, dict))
+    prompt_parts.append({"category": "messages", "text": user_prompt if not mem else goal})
+    try:
+        res = _chat(_RUN_SYSTEM, user_prompt, max_tokens=6000,
+                    model_chain=model_chain, return_meta=True)
+    except Exception as exc:  # noqa: BLE001 —— 模型链全部失败：失败留痕，不把卡永远挂 claimed/running
+        log.exception("run_node model call failed task=%s", task_id)
+        try:
+            finish(task_id, ok=False, msg=f"模型调用失败：{exc}"[:300],
+                   ai_id=aid, user_id=uid)
+        except Exception:  # noqa: BLE001
+            log.exception("run_node fail-close failed task=%s", task_id)
+        return {"ok": False, "error": f"模型调用失败：{exc}", "id": task_id,
+                "model_error": True}
+    if isinstance(res, tuple):
+        content, mm = res
+    else:
+        content, mm = str(res), {}
+    actual_model = str(mm.get("model") or prim.get("model") or "")
+    actual_pk = str(mm.get("model_pk") or prim.get("model_pk") or "")
+    actual_vendor = str(mm.get("vendor_key") or prim.get("vendor_key") or "")
+    fallback_from = mm.get("fallback_from")
     head = content.strip().splitlines()[0][:120] if content.strip() else ""
-    progress(task_id, ai_id=aid, note=f"交付 {len(content)} 字，开头：{head}", user_id=uid,
-             via="team_engine")
+    # 上下文归一 P0：记录本次节点组装的分类/用量/实际模型（best-effort，不阻断交付）
+    try:
+        cats = context_engine.aggregate_categories(prompt_parts)
+        est = sum(int(c.get("tokens") or 0) for c in cats)
+        win = context_engine.lookup_model_window(uid, actual_pk)
+        um = context_engine.usage_metrics(mm.get("usage") if isinstance(mm, dict) else {},
+                                          prompt_tokens_fallback=est, window_tokens=win)
+        trig = context_engine.trigger_for_usage(um["usage_pct"]) or "assemble"
+        context_engine.record_snapshot_safe(
+            uid, surface="task", task_id=task_id, goal_id=str(t.get("goal_id") or ""),
+            post_id=str(t.get("want_post") or ""), crew_id=str(t.get("crew_id") or ""),
+            ai_id=aid, model_id=actual_model, model_pk=actual_pk, vendor=actual_vendor,
+            prompt_prefix_hash=context_engine.prefix_hash_for_parts(prompt_parts),
+            categories=cats, tokens={
+                "used": um["prompt_tokens"] or est,
+                "prompt_tokens": um["prompt_tokens"],
+                "completion_tokens": um["completion_tokens"],
+                "total_tokens": um["total_tokens"],
+                "cache_read_tokens": um["cache_read_tokens"],
+                "window": win,
+            }, window_tokens=win, trigger=trig, idempotent=False,
+        )
+    except Exception:  # noqa: BLE001
+        log.debug("run_node ctx snapshot skipped", exc_info=True)
+    note = f"交付 {len(content)} 字，开头：{head}；model={actual_model}({actual_pk}) vendor={actual_vendor}"
+    if fallback_from:
+        note += f"；fallback_from={fallback_from.get('model_pk') or fallback_from.get('model') or ''}"
+    progress(task_id, ai_id=aid, note=note, user_id=uid, via="team_engine",
+             model=actual_model, vendor=actual_vendor)
     anchor = json.dumps({"chars": len(content), "head": head,
                          "post": str(t.get("want_post") or ""),
+                         "model": actual_model, "model_pk": actual_pk,
+                         "vendor": actual_vendor, "fallback_from": fallback_from,
                          "artifact": content[:4000]}, ensure_ascii=False)
-    fin = finish(task_id, ok=True, anchor=anchor, msg="team_engine 交付", ai_id=aid,
-                 user_id=uid)
+    fin = finish(task_id, ok=True, anchor=anchor,
+                 msg=f"team_engine 交付（model={actual_model} vendor={actual_vendor}）",
+                 ai_id=aid, user_id=uid, model=actual_model, vendor=actual_vendor)
     return {"ok": True, "id": task_id, "ai_id": aid, "chars": len(content),
-            "head": head, "finish": fin}
+            "head": head, "finish": fin, "model": actual_model,
+            "model_pk": actual_pk, "vendor": actual_vendor, "fallback_from": fallback_from}
 
 
 # ── 多老大并行接待（2026-12-21 P1）──────────────────────────────────────────
@@ -1004,14 +1222,41 @@ def run_flow(flow_id: str, user_id: str = "") -> dict[str, Any]:
     try:
         recent = _recent(room, uid)
         ctx = team_crew.ctx_block(str(crew["id"]), uid)
+        who = str(crew.get("label") or MANAGER_NAME)
+        mi = model_router.parse_model_intent(uid, text)
+        model_policy = None
+        if mi.get("requested") and not mi.get("ok"):
+            reply = str(mi.get("error") or "指定模型不可用")
+            message_insert(room, uid, who, "ai", reply)
+            team_crew.flow_finish(flow_id, "chat", "", "", "done", user_id=uid)
+            team_crew.ctx_append(str(crew["id"]), f"接待「{text[:160]}」→ 模型不可用", user_id=uid)
+            return {"ok": True, "flow": flow_id, "crew": who, "intent": "chat",
+                    "main_card": "", "reply": reply, "model_error": True}
+        if mi.get("model"):
+            model_policy = {"primary": mi["model"]["model_pk"], "fallbacks": []}
         try:
             intent, reply, title = _judge(recent, text)
         except Exception as exc:  # noqa: BLE001 —— 通道异常降级为「已收到」
             log.exception("flow judge failed %s", flow_id)
-            intent, reply = "chat", f"收到。（智能判定暂不可用：{exc}）"
-        if intent == "task":
+            intent = "goal" if goals.looks_like_goal(text) else "chat"
+            reply = f"收到。（智能判定暂不可用：{exc}）"
+        if intent == "task" and goals.looks_like_goal(text):
+            # 明确在立长期目标的，即使模型保守判成 task 也提升为 goal（目标层仍会建卡执行）
+            intent = "goal"
+        if model_policy and intent == "chat" and re.search(r"(做|执行|跑|完成|整理|处理|生成|写|建|安排|负责)", text):
+            intent = "task"
+            title = title or text[:60]
+        if intent == "goal":
+            f = _start_goal_flow(room, uid, text, title or text[:60], who, ctx,
+                                 owner_post=str(crew.get("post_id") or ""),
+                                 model_policy=model_policy)
+            main_card = str(f.get("created") or "")
+            title = title or text[:60]
+            team_crew.flow_finish(flow_id, "goal", title, main_card, "done",
+                                  goal_id=str(f.get("goal_id") or ""), user_id=uid)
+        elif intent == "task":
             f = spawn_task_flow(room, uid, text, title or text[:40],
-                                sender=str(crew.get("label") or MANAGER_NAME), ctx=ctx)
+                                sender=who, ctx=ctx, model_policy=model_policy)
             main_card = str(f.get("created") or "")
             team_crew.flow_finish(flow_id, "task", title, main_card, "done", user_id=uid)
         else:
@@ -1297,14 +1542,38 @@ def receive_message(user_id: str, room_id: str, sender: str, text: str) -> dict[
         # 兜底：队列写不进去也不能丢消息，退化为同步老路
         log.error("flow_create failed, fallback sync")
         recent = _recent(rid, uid)
+        mi = model_router.parse_model_intent(uid, text)
+        model_policy2 = None
+        if mi.get("requested") and not mi.get("ok"):
+            msg = str(mi.get("error") or "指定模型不可用")
+            message_insert(rid, uid, MANAGER_NAME, "ai", msg)
+            return {"ok": True, "intent": "chat", "reply": msg, "model_error": True}
+        if mi.get("model"):
+            model_policy2 = {"primary": mi["model"]["model_pk"], "fallbacks": []}
         try:
             intent, reply, title = _judge(recent, text)
         except Exception as exc:  # noqa: BLE001
             log.exception("fallback judge failed")
-            intent, reply = "chat", f"收到。（智能判定暂不可用：{exc}）"
+            intent = "goal" if goals.looks_like_goal(text) else "chat"
+            reply = f"收到。（智能判定暂不可用：{exc}）"
+        if intent == "task" and goals.looks_like_goal(text):
+            intent = "goal"
+        if model_policy2 and intent == "chat" and re.search(r"(做|执行|跑|完成|整理|处理|生成|写|建|安排|负责)", text):
+            intent = "task"
+            title = title or text[:60]
+        if intent == "goal":
+            try:
+                f = _start_goal_flow(rid, uid, text, title or text[:60], MANAGER_NAME, "",
+                                     model_policy=model_policy2)
+                return {"ok": True, "intent": "goal", **f}
+            except Exception as exc:  # noqa: BLE001
+                log.exception("fallback goal spawn failed")
+                msg = f"收到。立长期目标/建卡拆解失败：{exc}"
+                message_insert(rid, uid, MANAGER_NAME, "ai", msg)
+                return {"ok": True, "intent": "goal", "reply": msg, "error": str(exc)}
         if intent == "task":
             try:
-                f = spawn_task_flow(rid, uid, text, title or text[:40])
+                f = spawn_task_flow(rid, uid, text, title or text[:40], model_policy=model_policy2)
                 return {"ok": True, "intent": "task", **f}
             except Exception as exc:  # noqa: BLE001
                 log.exception("fallback spawn failed")
