@@ -1,0 +1,29 @@
+# 拆分自 zhishu@b997339 deploy/docker-compose.yml 的 mem-mcp service（2026-12-28，§4.5）。
+# 这是 41012 端口的旧链路（容器内 8770）；现行服务见本仓 docker/compose.yml 的 app（容器内 41012）。
+# 保留供历史对照，不要并入现役 compose.yml（端口/库结构已换代）。
+
+  mem-mcp:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.mem-mcp
+    image: zhishu-mem-mcp:0008
+    container_name: zhishu-mem-mcp
+    restart: unless-stopped
+    environment:
+      MEM_DSN: postgres://postgres:${PG_PASSWORD}@pdb-pg:5432/mem?sslmode=disable
+      ZHISHU_DSN: postgres://postgres:${PG_PASSWORD}@pdb-pg:5432/zhishu?sslmode=disable
+      HOST: 0.0.0.0
+      PORT: "8770"
+      MEM_DEFAULT_USER: owner
+      MEM_REQUIRE_KEY: "1"
+      AUTH_VERIFY_URL: http://web:3100/api/auth/verify
+      PUBLIC_MCP_URL: https://mem.mingzhang.cc/mcp
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_TIMEOUT: ${LLM_TIMEOUT:-8}
+      TZ: Asia/Shanghai
+    ports:
+      - "${MEM_MCP_BIND:-172.17.0.1}:${MEM_MCP_PORT:-41012}:8770"
+    networks:
+      - zhishu
