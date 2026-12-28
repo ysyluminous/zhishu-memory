@@ -1,6 +1,6 @@
 """HyAtlas REST Memory Provider 适配器（MEMORY_PROVIDER=hyatlas）。
 
-API 参考：D:\\temp\\ai\\dsh-zhishu-memory\\hyatlas\\readme_api.md（HyAtlas-Memory v4）。
+API 参考：D:\\temp\\ai\\zhishu-memory\\hyatlas\\readme_api.md（HyAtlas-Memory v4）。
 映射：
     remember -> POST /api/v1/add
     search   -> POST /api/v1/search

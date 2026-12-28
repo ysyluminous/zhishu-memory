@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """41012 采集器 v5（2026-12-01 重建）。
 
-背景：v4 的原始脚本不在任何仓库里（dsh-zhishu-memory/tools、yunxiao/zhishu、bot workspace
+背景：v4 的原始脚本不在任何仓库里（zhishu-memory/tools、yunxiao/zhishu、bot workspace
 全搜过都没有），2026-11-30 17:14:48 之后 `collector-poll` 断档约 16 小时，
 期间 09:07:48 / 09:08:13 两次未登记重启无人报警。本文件按 events 既有字段重建最小可用版。
 

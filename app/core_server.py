@@ -93,7 +93,7 @@ CORE_REGISTRARS: tuple[tuple[str, str], ...] = (
 )
 
 _CORE_INSTRUCTIONS = (
-    "dsh-zhishu-memory core 组独立入口（记忆底座：文档/会话/实体/gate/规则/检索/审计/回收站）。"
+    "zhishu-memory core 组独立入口（记忆底座：文档/会话/实体/gate/规则/检索/审计/回收站）。"
     "做事顺序：先 gate(query=用户原话) 读规则/事项/文档，再执行；收尾 remember 写回。"
 )
 
@@ -102,7 +102,7 @@ def build_core_mcp(*, with_dynamic: bool = True) -> FastMCP:
     """构建只含 core 组工具与 REST 的 FastMCP 实例（不启动后台 loop）。"""
     from app import mcp_server as ms
 
-    core = FastMCP("dsh-zhishu-memory-core", instructions=_CORE_INSTRUCTIONS)
+    core = FastMCP("zhishu-memory-core", instructions=_CORE_INSTRUCTIONS)
 
     for name in CORE_TOOL_NAMES:
         fn = getattr(ms, name)

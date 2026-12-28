@@ -4,7 +4,7 @@
 
 | 原目录 | 现在 |
 |---|---|
-| `dsh-zhishu-memory` | 包根入口 `.`（记忆桥） |
+| `zhishu-memory` | 包根入口 `.`（记忆桥） |
 | `dsh-ctx-guard` | `./ctx-guard` |
 | `dsh-redline-guard` | `./redline` |
 | `dsh-mem-float` | `./mem-float` + 包级 client（悬浮胶囊） |
@@ -187,15 +187,15 @@ Windows 控制台若出现乱码，先 `chcp 65001` 再跑。
 
 还差三件事，都需要人或凭据：
 
-1. **仓库要公开**：`repository` 已按真实 remote 指向 `github.com/ysyluminous/dsh-zhishu-memory`（`directory: dsh-plugin`），但匿名访问 GitHub API 仍返回 404——说明它现在是私有或未创建，而市场要求公开源码。
+1. **仓库要公开**：`repository` 已按真实 remote 指向 `github.com/ysyluminous/zhishu-memory`（`directory: dsh-plugin`），但匿名访问 GitHub API 仍返回 404——说明它现在是私有或未创建，而市场要求公开源码。
 2. **把 `dsh-plugin/` 提交并推上去**：目前该目录在上游仓库里**没有被 git 跟踪**（`git ls-files dsh-plugin` 为 0）。
-3. **npm 包名归属**：包名是 `@ysysluminous/...`，GitHub 账号是 `ysyluminous`；要么在 npm 上有 `@ysysluminous` 组织，要么改成 `@ysyluminous/dsh-zhishu-memory` 或无 scope 名。
+3. **npm 包名归属**：包名是 `@ysysluminous/...`，GitHub 账号是 `ysyluminous`；要么在 npm 上有 `@ysysluminous` 组织，要么改成 `@ysyluminous/zhishu-memory` 或无 scope 名。
 
 发布动作（缺一项都会被挡）：
 
 ```bash
 npm publish --access public            # 或先 npm pack 验证打包内容
-dsh plugin --profile <干净profile> add @ysysluminous/dsh-zhishu-memory
+dsh plugin --profile <干净profile> add @ysysluminous/zhishu-memory
 ```
 
 ### 一键装环境（预览 → 执行）
@@ -330,7 +330,7 @@ POST /collect/run      → { tools?: string[] } 立刻跑一次，返回 { ok, r
   - `conversation_id` = `"<adapter>:<externalId>"`
   - `role` ∈ user / assistant / tool / system；`title` = 会话标题
   - `event_id = sha256("<adapter>|<session>|<seq>|<role>")`，重跑安全
-  - `meta.via = 'dsh-zhishu-memory-collect'`，带 `tool/session/seq/time`
+  - `meta.via = 'zhishu-memory-collect'`，带 `tool/session/seq/time`
 - Markdown 文档 → `POST {serviceUrl}/remember`
   - `kind: 'doc'`、`title: <绝对路径>`、`text: 正文`（最多 20 万字符）
 - 服务地址：`readSettings().serviceUrl`（当前设置表里还没有这个键）→ mem-float 的 `cfg.serviceUrl`

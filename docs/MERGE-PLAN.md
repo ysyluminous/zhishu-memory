@@ -7,14 +7,14 @@
 
 | 名字 | 仓库 / 目录 | 端口 | 职责 | 谁连 |
 |---|---|---|---|---|
-| **`zhishu-memory`** | `D:\code\dsh-zhishu-memory`（`ysyluminous/dsh-zhishu-memory`） | 41012 | 记忆：`search` / `remember` / `gate` / `conv_*` / `idea` / `todo` / `ledger` / `queue` / `growth`；控制台 `/console`、`/keys`、`#mcp` 审计 | DSH 插件、WorkBuddy、任意 MCP 客户端（带 key） |
+| **`zhishu-memory`** | `D:\code\zhishu-memory`（`ysyluminous/zhishu-memory`） | 41012 | 记忆：`search` / `remember` / `gate` / `conv_*` / `idea` / `todo` / `ledger` / `queue` / `growth`；控制台 `/console`、`/keys`、`#mcp` 审计 | DSH 插件、WorkBuddy、任意 MCP 客户端（带 key） |
 | **`zhishu`** | `D:\code\yunxiao\zhishu`（`ysyluminous/zhishu`） | 8765 | 业务：文章 / TCM / CRM 检索（`search` / `get_document` / `chat` / `freshness`） | 业务侧、需要业务数据的 agent |
 | ~~`memory-mcp`~~ | `D:\code\yunxiao\zhishu\memory-mcp` | 41012（现状） | **不再是独立身份**：它的定位是「`zhishu-memory` 的实现来源之一」，合并完成后归档 | — |
 
 护栏：
 
 - 两个 README 的第一行分别写清「这是 `zhishu-memory`，记忆 MCP」和「这是 `zhishu`，业务 MCP」；
-- DSH 插件设置里的 `memoryMcpDir` **只允许**指向 `D:\code\dsh-zhishu-memory`（S4 切换之后）；
+- DSH 插件设置里的 `memoryMcpDir` **只允许**指向 `D:\code\zhishu-memory`（S4 切换之后）；
 - WorkBuddy 的 `~/.workbuddy/mcp.json` 里那条 `zhishu-memory` 指向 `zhishu-memory` 的端口，不再指向业务仓；
 - 业务功能（文章/TCM/CRM）**永远不进** `zhishu-memory`，记忆功能也**永远不进** `zhishu`。
 
@@ -22,7 +22,7 @@
 
 - 41012 上跑的是 `D:\code\yunxiao\zhishu\memory-mcp`（pid 40512，13:48:25 启动，`serviceDir` 由 mem-float 起）。
 - WorkBuddy 的 `mcp.json` → `http://127.0.0.1:41012/mcp`，和 DSH 插件**共用同一个进程**。
-- `D:\code\dsh-zhishu-memory` 是 `zhishu-memory` 的家：插件包 `dsh-plugin/` + 一份自洽的记忆服务（`service.py` 1411 行）+ **已经写好但没在跑**的控制台：
+- `D:\code\zhishu-memory` 是 `zhishu-memory` 的家：插件包 `dsh-plugin/` + 一份自洽的记忆服务（`service.py` 1411 行）+ **已经写好但没在跑**的控制台：
   - `app/console.py` / `console.html`：`/console` + `/console/api/*`（overview / convs / conv / ctx / gate / docs / doc / quiz / **mcp**）
   - `app/mcp_audit.py`：客户端名/版本、key 指纹、IP、`initialize` / `tools/call` 耗时与结果，落本机 JSONL
   - `app/keys.py` + `mcp_server.py`：`GET/POST /keys`、`POST /keys/revoke`
@@ -38,7 +38,7 @@ DSH 插件（mem-float）
   └─ 「打开控制台」                →  http://127.0.0.1:41012/console
         │
         ▼
-  zhishu-memory（D:\code\dsh-zhishu-memory）── PostgreSQL: mem
+  zhishu-memory（D:\code\zhishu-memory）── PostgreSQL: mem
         ▲
         │ 任意 MCP 客户端（WorkBuddy / Claude Code / Cursor）带 key 连 41012/mcp
 
@@ -53,9 +53,9 @@ DSH 插件（mem-float）
 | S1 | 检索能力回迁（**已完成 2026-11-19**） | `conv_search` + `_conv_terms` / `_snippet_around` / `_anchor` / `_attach_contexts` 已进 `app/service.py`，MCP 工具 + `GET /conversations/search` 已注册，`tests/test_conv_search_contract.py` 3/3 | 你点名的功能；以新增函数为主，改动面小 | 0.5–1d | 低 | 契约测试 3/3；`GET /conversations/search?q=报告` 返回带 anchor 的命中 |
 | S2 | 插件「MCP 服务」页签（**已完成 2026-11-19**） | 整页新增「MCP 服务」页（状态 / MCP 地址 / Key 生成吊销 / 24h 调用审计 / 打开控制台）；mem-float 新增 `/mcp/status`、`/mcp/keys`、`/mcp/keys/revoke` 转发；本地模式放行 Key 管理 | 你列的“装上就能在设置里启动/看状态/加 key/看日志” | 1d | 低 | 代理联调 8/8（生成→列表→吊销→列表消失）；页面渲染 13/13 |
 | S3 | 引擎对齐（**已完成 2026-11-19**） | 把 `memory-mcp` 的引擎整块接进 `zhishu-memory`：`service.py` + `core/history/issues/observation/projects/quality/supersede/visibility/todo_store/growth_*` + `mcp_server.py`（46 个工具、全部 REST 路由），再重新挂回 DSH 自己的 `McpAuditMiddleware` / `register_console` / `register_context`，并保留本地模式 Key 放行。文件型存储收敛到 `config.DATA_DIR`（默认 `<repo>/data`，`MEM_DATA_DIR` 可指向业务仓 `data/`） | 行为与现在一致，才敢切 | 2–3d（实际 1 轮） | 中 | 见下：REST 5/5 与文件型 7/7 对齐 |
-| S4 | 切换（**已完成 2026-11-19**） | `memoryMcpDir` → `D:\code\dsh-zhishu-memory`；建 `zhishu-memory/.env`（沿用原 DSN + `MEM_DATA_DIR=D:\code\yunxiao\zhishu\data` + `MEM_DB_LABEL`）；停/起 41012；WorkBuddy 地址不变 | 单一记忆 MCP，名字与仓库一致 | 0.5d | 中 | `/console` 200、`/keys` 200、`/console/api/mcp` 200、46 工具、`/conversations/search` 200；面板 `/mcp/status`、`/mcp/keys` 都有数据 |
+| S4 | 切换（**已完成 2026-11-19**） | `memoryMcpDir` → `D:\code\zhishu-memory`；建 `zhishu-memory/.env`（沿用原 DSN + `MEM_DATA_DIR=D:\code\yunxiao\zhishu\data` + `MEM_DB_LABEL`）；停/起 41012；WorkBuddy 地址不变 | 单一记忆 MCP，名字与仓库一致 | 0.5d | 中 | `/console` 200、`/keys` 200、`/console/api/mcp` 200、46 工具、`/conversations/search` 200；面板 `/mcp/status`、`/mcp/keys` 都有数据 |
 | S5 | 收尾 | ① 把 `data/`（audit/observations/issues）迁进 `zhishu-memory` 并去掉 `MEM_DATA_DIR`；② 本机 `zhishu-mem-pg` 补 trgm 索引（本机库 personal 检索现在会超时）；③ `history.verify()` 的断点（第 541 行）由用户定怎么修；④ 备份/回滚演练 | 可持续维护 | 1–2d | 低 | `tools/verify.mjs` 全绿；回滚演练一次；本机库检索 <1s |
-| S6 | 发布（**已完成 2026-11-19**） | 建公开仓库 `ysyluminous/dsh-zhishu-memory`（此前不存在），推 `main`（`4dfb9df`），并做**匿名** `ls-remote` 复验 | 别人装插件 → 一键安装 → 自动启动 | 0.5d | 低 | 匿名 `git ls-remote` 能列出 `refs/heads/main`；面板默认 `memoryMcpRepo` 指向它 |
+| S6 | 发布（**已完成 2026-11-19**） | 建公开仓库 `ysyluminous/zhishu-memory`（此前不存在），推 `main`（`4dfb9df`），并做**匿名** `ls-remote` 复验 | 别人装插件 → 一键安装 → 自动启动 | 0.5d | 低 | 匿名 `git ls-remote` 能列出 `refs/heads/main`；面板默认 `memoryMcpRepo` 指向它 |
 
 ### 为什么是这个顺序
 

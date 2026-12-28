@@ -1,4 +1,4 @@
-﻿# 启动本地开发实例 41016（dsh-zhishu-memory）
+﻿# 启动本地开发实例 41016（zhishu-memory）
 # 2026-11-25 技术副总：凭据不再落 .env.local-dev，改由本脚本从 .secrets\pg-accounts.txt
 # 读取 zhishu_ro 口令并注入 ZHISHU_DSN 环境变量。进程环境优先级高于 .env（load_dotenv 不覆盖已有 env）。
 # 用法：powershell -NoProfile -File start-41016.ps1

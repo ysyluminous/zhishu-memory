@@ -229,7 +229,7 @@ async function uploadSession(adapter, session, env) {
         title: typeof session.title === 'string' ? session.title : '',
         event_id: eventId,
         meta: {
-          via: 'dsh-zhishu-memory-collect',
+          via: 'zhishu-memory-collect',
           tool: adapter.id,
           session: externalId,
           seq,
@@ -272,7 +272,7 @@ async function uploadDoc(tool, doc, env) {
     title: path || (typeof doc.title === 'string' ? doc.title : ''),
     topics: '',
     meta: {
-      via: 'dsh-zhishu-memory-collect',
+      via: 'zhishu-memory-collect',
       tool,
       path,
     },

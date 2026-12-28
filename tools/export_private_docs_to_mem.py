@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """把判定为 PRIVATE 的仓库文档抽取进 mem.doc（visibility=personal），并生成映射表。
 
-背景：dsh-zhishu-memory 仓库推送前终审（卡 t-20261205-0eab3a）。
+背景：zhishu-memory 仓库推送前终审（卡 t-20261205-0eab3a）。
 仓库里 tracked 的 md 混有个人执行记录（docs/ops/*、review/* 等），公开前要：
   1) 抽到用户的私有 doc 库（mem.doc，visibility=personal），数据不丢；
   2) 生成「git 路径 ↔ mem.doc path ↔ sha256」映射表，供删除后追溯；

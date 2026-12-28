@@ -50,7 +50,7 @@ from .session_sources import (
     CATPAW_BAND, PASEO_BAND, PI_BAND, message_id, parse_ts, sha,
 )
 
-log = logging.getLogger("dsh-zhishu-memory.ingest")
+log = logging.getLogger("zhishu-memory.ingest")
 
 # 已登记的号段（未登记来源一律拒收：宁缺毋滥，避免撞 omnihist 号段）
 BANDS = {"pi": PI_BAND, "paseo": PASEO_BAND, "catpaw": CATPAW_BAND}

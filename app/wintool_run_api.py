@@ -39,7 +39,7 @@ from . import agent_run as ar
 from . import service
 from .json_out import SafeJSONResponse as JSONResponse
 
-log = logging.getLogger("dsh-zhishu-memory.wintool-run")
+log = logging.getLogger("zhishu-memory.wintool-run")
 
 
 def _bad(error: str, status: int = 400, **extra: Any) -> JSONResponse:

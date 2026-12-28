@@ -35,7 +35,7 @@
 - 禁重启四容器（`zhishu-mem-app` / `panel` / `pg` / `qdrant`）。
 - 含中文源码**禁用 PowerShell 读写**（编码损坏文件名）。
 - 密钥/口令一律掩码，只写「在哪个加密库/哪张表」。
-- 产物落 `D:/temp/ai/dsh-zhishu-memory/`，勿落项目工作树。
+- 产物落 `D:/temp/ai/zhishu-memory/`，勿落项目工作树。
 - 历史卡不回溯批量补写；禁止一条 UPDATE 改多卡。
 
 ## 六、任务卡模板 v1 必填键（11）

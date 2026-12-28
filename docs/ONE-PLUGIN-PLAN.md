@@ -1,11 +1,11 @@
 # 一个仓库 · 一个插件 · 一条安装命令（方案 v1）
 
-> 目标：用户 clone `D:\code\dsh-zhishu-memory`，照 README 走三步，装完所有能力自动起来。
+> 目标：用户 clone `D:\code\zhishu-memory`，照 README 走三步，装完所有能力自动起来。
 > 不再有第二个插件目录、不再有 `@ysysluminous/*`、不再需要人肉拼 junction。
 
 ## 一、现状（为什么现在"像多个插件"）
 
-`dsh-plugin/` 的根 `package.json` 已经是 **一个包**：`@ysysluminous/dsh-zhishu-memory` v2.1.0，
+`dsh-plugin/` 的根 `package.json` 已经是 **一个包**：`@ysysluminous/zhishu-memory` v2.1.0，
 它的 `cordis.patch.yml` 里挂了 **4 个 loader 入口**：
 
 | 入口 id | 子路径 | 作用 |
@@ -28,7 +28,7 @@
 改名 + 并入新面板后：
 
 ```
-@zhishu/dsh-zhishu-memory          根包（记忆闸门）
+@zhishu/zhishu-memory          根包（记忆闸门）
   ./ctx-guard                     子入口（上下文预算守卫）
   ./redline                       子入口（红线守卫）
   ./mem-float                     子入口（悬浮开关/工作台）
@@ -44,9 +44,9 @@
 ### 2.2 目录收敛（单一来源）
 
 ```
-D:\code\dsh-zhishu-memory\            # 唯一仓库
+D:\code\zhishu-memory\            # 唯一仓库
 ├─ dsh-plugin\                        # 插件包根（= npm 包根）
-│  ├─ package.json                    name: @zhishu/dsh-zhishu-memory
+│  ├─ package.json                    name: @zhishu/zhishu-memory
 │  ├─ cordis.patch.yml               5 个入口，全部无本机绝对路径
 │  ├─ index.js                       记忆闸门（host）
 │  ├─ client.js                      客户端总模块（胶囊 + 底栏）
@@ -70,9 +70,9 @@ legacy 目录 `~/.dsh/bot/workspace/plugins/dsh-*` **只做迁移来源，迁移
 B 脚本要做的事（幂等）：
 1. 计算 `$repo = Split-Path $PSScriptRoot -Parent`（**相对路径，不写死盘符**）
 2. 确保 `%USERPROFILE%\.dsh\profiles\desktop\node_modules\@zhishu\` 存在
-3. 建 junction：`@zhishu\dsh-zhishu-memory` → `$repo`
+3. 建 junction：`@zhishu\zhishu-memory` → `$repo`
 4. 往 profile 的 `cordis.patch.yml` 追加一条 insert（已存在则跳过）：
-   `- id: zhishu-memory-suite` / `name: '@zhishu/dsh-zhishu-memory'`
+   `- id: zhishu-memory-suite` / `name: '@zhishu/zhishu-memory'`
 5. 清理 legacy junction（`@ysysluminous\*` 指向 `bot\workspace\plugins` 的那几条）——先备份 profile
 6. 打印「重启 DSH 生效」+ 自检命令
 
@@ -93,8 +93,8 @@ B 脚本要做的事（幂等）：
 
 | 位置 | 现在 | 改成 |
 |---|---|---|
-| `dsh-plugin/package.json` `name` | `@ysysluminous/dsh-zhishu-memory` | `@zhishu/dsh-zhishu-memory` |
-| `cordis.patch.yml` 5 处 `name` | `@ysysluminous/dsh-zhishu-memory[/x]` | `@zhishu/...` |
+| `dsh-plugin/package.json` `name` | `@ysysluminous/zhishu-memory` | `@zhishu/zhishu-memory` |
+| `cordis.patch.yml` 5 处 `name` | `@ysysluminous/zhishu-memory[/x]` | `@zhishu/...` |
 | `client.js` 里的 `window.__ModuleLoader__.load({ id })` | `@ysysluminous/...` | `@zhishu/...` |
 | profile 里的 junction 目录 | `@ysysluminous\` | `@zhishu\` |
 | README / docs 中的引用 | `@ysysluminous` | `@zhishu` |
@@ -165,7 +165,7 @@ pwsh -File dsh-plugin\install.ps1
 
 ## 六、待你拍板的三件事
 
-1. **包名**：`@zhishu/dsh-zhishu-memory`（稳妥）还是 `@zhishu/dsh`（短）？
+1. **包名**：`@zhishu/zhishu-memory`（稳妥）还是 `@zhishu/dsh`（短）？
 2. **安装默认方式**：README 主推 A（plugin_manager 一条命令）还是 B（`install.ps1` 脚本）？
 3. **ctx-panel 的首版范围**：只显示用量+阈值+预测（不加按钮），还是直接带「立即压缩」？
    —— 带按钮意味着要写 Host 侧 `@Remote`（`ctx.compaction.compactNow`），工作量多一天。

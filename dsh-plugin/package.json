@@ -1,17 +1,17 @@
 {
-  "name": "@ysysluminous/dsh-zhishu-memory",
+  "name": "@ysysluminous/zhishu-memory",
   "version": "2.1.2",
   "description": "Memory suite for DeepSeek Harness: recalls past decisions before each turn and writes the answer back after it, guards the context budget, asks before irreversible actions, and ships a workbench in the corner capsule (memory service / pg16 / Qdrant probes, setup, session log, backups, live parameters).",
   "type": "module",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ysyluminous/dsh-zhishu-memory.git",
+    "url": "git+https://github.com/ysyluminous/zhishu-memory.git",
     "directory": "dsh-plugin"
   },
-  "homepage": "https://github.com/ysyluminous/dsh-zhishu-memory/tree/main/dsh-plugin#readme",
+  "homepage": "https://github.com/ysyluminous/zhishu-memory/tree/main/dsh-plugin#readme",
   "bugs": {
-    "url": "https://github.com/ysyluminous/dsh-zhishu-memory/issues"
+    "url": "https://github.com/ysyluminous/zhishu-memory/issues"
   },
   "keywords": [
     "dsh-plugin",

@@ -39,7 +39,7 @@ _team_ws.register(app)
 try:
     _team_ws.start_listener()
 except Exception:  # noqa: BLE001 —— 中继没起来不许拖垮服务启动
-    logging.getLogger("dsh-zhishu-memory.team_ws").warning(
+    logging.getLogger("zhishu-memory.team_ws").warning(
         "team ws relay 未启动", exc_info=True)
 # 管理面登录门（2026-11-28 用户定）：一处拦住全部 /console/api/*，
 # 逐条给端点加鉴权迟早漏一条，所以走中间件。/mcp 与 /api/* 仍走各自 api key。
@@ -55,7 +55,7 @@ if __name__ == "__main__":
     # 别让人把 41016 的本地快照当成线上真源（41023 是本地 Docker PG，不是转发）。
     note = "" if SERVICE_ENV == "prod" else " note=本地快照，不服务线上 mem"
     print(
-        f"[dsh-zhishu-memory] env={SERVICE_ENV} host={HOST} port={PORT} "
+        f"[zhishu-memory] env={SERVICE_ENV} host={HOST} port={PORT} "
         f"db={DB_LABEL or '(未标注)'}{note} "
         f"log={'off' if not log_cfg['enabled'] else log_cfg['level']}"
         f"/{log_cfg['keepDays']}d/{log_cfg['maxMB']}MB",
@@ -63,7 +63,7 @@ if __name__ == "__main__":
     )
     # 管理面登录门自报（2026-11-28 用户定「先加登录，暴露面保持本机」）：
     # 门开没开、暴露面有没有离开本机，启动日志里必须有一行，不能靠人去猜。
-    print(f"[dsh-zhishu-memory] {startup_note()}", flush=True)
+    print(f"[zhishu-memory] {startup_note()}", flush=True)
     # 容器形态必须自留一行启动台账（2026-11-27 定）：
     # 容器不走 tools/run_41012.py，宿主那份 lifecycle 会因此断档；这里补上，
     # 宿主形态不写（lifecycle_hooks 已写），同一份文件不重复。
@@ -73,12 +73,12 @@ if __name__ == "__main__":
         from app import service as _svc
 
         _n = _svc.init_conn_pool()
-        print(f"[dsh-zhishu-memory] conn_pool={_n} "
+        print(f"[zhishu-memory] conn_pool={_n} "
               f"(max_size={_svc._POOL_MAX_SIZE}, timeout={_svc._POOL_TIMEOUT_S}s, "
               f"check={_svc._POOL_CHECK}, retry={_svc._POOL_GET_RETRIES})",
               flush=True)
     except Exception as _pool_exc:  # noqa: BLE001 —— 池化没起来不许拖垮启动
-        print(f"[dsh-zhishu-memory] WARN conn_pool 未初始化 "
+        print(f"[zhishu-memory] WARN conn_pool 未初始化 "
               f"error={type(_pool_exc).__name__}", flush=True)
     # L1 索引预热（2026-11-27）：gate(fast) 首查要建 4497 篇的「标题+描述」索引
     # （冷建 ~600ms）和事项 BM25 索引（首查 ~700ms），会吃掉重启后第一个任务的
@@ -87,7 +87,7 @@ if __name__ == "__main__":
     # 2026-11-27 定：**不许静默吞异常**，失败至少留一行 warning（带异常类型）。
     # 全天三个事故（.env 静默回退、writeSettings 静默削键、预热静默空转）同一个毛病：
     # 没有日志的输出，等于没有发生——但读者会以为它在跑。
-    warm_log = logging.getLogger("dsh-zhishu-memory.warm")
+    warm_log = logging.getLogger("zhishu-memory.warm")
     try:
         import threading
 
@@ -124,7 +124,7 @@ if __name__ == "__main__":
 
         _collab.start_timeout_sweep_loop()
     except Exception as _sweep_exc:  # noqa: BLE001 —— 巡检没起来不许拖垮服务启动
-        logging.getLogger("dsh-zhishu-memory.collab").warning(
+        logging.getLogger("zhishu-memory.collab").warning(
             "collab timeout sweep loop 未启动 error=%s detail=%s",
             type(_sweep_exc).__name__, _sweep_exc)
     # 流水线常驻执行器（t-20261208-3513f0）：摘要/向量两条流水线，60s 一轮，
@@ -134,7 +134,7 @@ if __name__ == "__main__":
 
         _pipeline.start_pipeline_loop()
     except Exception as _pipe_exc:  # noqa: BLE001 —— 执行器没起来不许拖垮服务启动
-        logging.getLogger("dsh-zhishu-memory.pipeline").warning(
+        logging.getLogger("zhishu-memory.pipeline").warning(
             "pipeline loop 未启动 error=%s detail=%s",
             type(_pipe_exc).__name__, _pipe_exc)
     # 常驻调度内核（R1 / t-20261217-968570）：把「循环」从外部定时脚本收编进服务进程，
@@ -147,7 +147,7 @@ if __name__ == "__main__":
 
             _loop.start_loop_loop()
         except Exception as _loop_exc:  # noqa: BLE001 —— 内核没起来不许拖垮服务启动
-            logging.getLogger("dsh-zhishu-memory.loop").warning(
+            logging.getLogger("zhishu-memory.loop").warning(
                 "loop kernel 未启动 error=%s detail=%s",
                 type(_loop_exc).__name__, _loop_exc)
     # 团队群聊异步执行器（2026-12-20）：Manager 建卡派单后，dispatched 子卡在
@@ -158,7 +158,7 @@ if __name__ == "__main__":
 
         _team.start_worker_loop()
     except Exception as _team_exc:  # noqa: BLE001 —— 执行器没起来不许拖垮服务启动
-        logging.getLogger("dsh-zhishu-memory.team").warning(
+        logging.getLogger("zhishu-memory.team").warning(
             "team worker loop 未启动 error=%s detail=%s",
             type(_team_exc).__name__, _team_exc)
     # log_config=None：别让 uvicorn 把 handler 重新指回 stderr，那是黑洞。

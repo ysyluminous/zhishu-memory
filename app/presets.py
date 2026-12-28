@@ -17,7 +17,7 @@ from starlette.responses import JSONResponse
 from .console import _count, _rows
 from .task_board import _exec, write_auth
 
-log = logging.getLogger("dsh-zhishu-memory.presets")
+log = logging.getLogger("zhishu-memory.presets")
 
 _TS = "to_char({col} at time zone 'Asia/Shanghai','YYYY-MM-DD HH24:MI')"
 

@@ -2636,7 +2636,7 @@ def capabilities() -> dict[str, Any]:
     """给客户端做工具选型用的能力清单（不依赖库，永远可用）。"""
     return {
         "ok": True,
-        "server": "dsh-zhishu-memory",
+        "server": "zhishu-memory",
         "transport": "MCP streamable HTTP + REST mirror",
         "tools": sorted(_HELP_GUIDE["tools"]),
         "retrieval": {

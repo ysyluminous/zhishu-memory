@@ -31,7 +31,7 @@ import threading
 import time
 from typing import Any
 
-_log = logging.getLogger("dsh-zhishu-memory.maintenance")
+_log = logging.getLogger("zhishu-memory.maintenance")
 
 INITIAL_DELAY = int(os.environ.get("MEM_MAINTENANCE_DELAY") or 60)
 INTERVAL = int(os.environ.get("MEM_MAINTENANCE_INTERVAL") or 3600)

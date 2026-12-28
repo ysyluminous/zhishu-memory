@@ -16,7 +16,7 @@ Everything machine-specific lives in `~/.dsh/zhishu-memory/settings.json`; nothi
 From the market index (Discover → add index source `https://dshopen.org/index.json`), or by package name:
 
 ```bash
-dsh plugin --profile desktop add @ysysluminous/dsh-zhishu-memory
+dsh plugin --profile desktop add @ysysluminous/zhishu-memory
 ```
 
 First run opens the capsule automatically, because the bundle starts unconfigured on purpose: no data is read or written until you point it at a service.

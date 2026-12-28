@@ -22,7 +22,7 @@ import logging
 import os
 from typing import Any
 
-logger = logging.getLogger("dsh-zhishu-memory.mcp_profile")
+logger = logging.getLogger("zhishu-memory.mcp_profile")
 
 MEM_MCP_PROFILE_ENV = "MEM_MCP_PROFILE"
 

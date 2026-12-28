@@ -27,7 +27,7 @@ from .console import _rows
 from .task_board import _exec
 from . import apikey_crypto
 
-log = logging.getLogger("dsh-zhishu-memory.org_supply")
+log = logging.getLogger("zhishu-memory.org_supply")
 
 VALID_STATUS_VENDOR = ("active", "paused", "error")
 VALID_STATUS_POST = ("active", "idle", "archived")

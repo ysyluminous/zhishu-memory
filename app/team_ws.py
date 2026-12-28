@@ -60,7 +60,7 @@ class _HeaderView:
                 name, _, val = part.partition("=")
                 self.cookies[name.strip()] = val.strip()
 
-log = logging.getLogger("dsh-zhishu-memory.team_ws")
+log = logging.getLogger("zhishu-memory.team_ws")
 
 WS_PATH = "/console/api/team/ws"
 TICKET_TTL_SEC = 600

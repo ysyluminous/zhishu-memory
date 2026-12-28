@@ -2,7 +2,7 @@
 
 - 代码：`app/memory_contract/providers/hyatlas_provider.py`
 - 契约：`app/memory_contract/contract.py`；注册：`app/memory_contract/registry.py`（内置 `hyatlas`，`MEMORY_PROVIDER=hyatlas` 选中）
-- API 参考：`D:\temp\ai\dsh-zhishu-memory\hyatlas\readme_api.md`（HyAtlas-Memory v4）
+- API 参考：`D:\temp\ai\zhishu-memory\hyatlas\readme_api.md`（HyAtlas-Memory v4）
 - 单测：`tests/test_hyatlas_provider.py`（标准库 `http.server` 本地 mock；不连真 HyAtlas / 真 key / 真 DB）
 - 配置：`HYATLAS_URL`（默认 `http://127.0.0.1:19528`）、`HYATLAS_TIMEOUT` 秒（默认 10）、`MEMORY_PROVIDER=hyatlas`
 
@@ -24,7 +24,7 @@
 
 | 维度 | self（现有服务） | HyAtlas（v4 REST） | 影响 / 兜底 |
 |---|---|---|---|
-| MCP 服务面 | 67 个 MCP 工具 + REST | **无 MCP**（仅 REST `/api/v1/*` + `/healthz`） | HyAtlas 只能作为 Provider 后端，MCP 工具面仍由 dsh-zhishu-memory 提供 |
+| MCP 服务面 | 67 个 MCP 工具 + REST | **无 MCP**（仅 REST `/api/v1/*` + `/healthz`） | HyAtlas 只能作为 Provider 后端，MCP 工具面仍由 zhishu-memory 提供 |
 | 规则/红线（rules） | 有（rule_set/rule_list/gate 注入） | **无**（`rules=False`） | 切 hyatlas 后 gate 规则/红线不可用，需保留 self core 或上层注入规则 |
 | gate / 待审（pending） | 有（gate/gate_fast、pending 审核流） | **无**（`pending=False`） | 无 gate 上下文编排与待审队列；待审只能留在 self core |
 | 归属/隔离（multi_tenant） | 多用户 user_id 隔离（API key → user_id） | 只有 `user_id` / `agent_id` 归属字段，无租户/多用户隔离语义（`multi_tenant=False`） | 单 owner 场景可直接用；多用户/多租户需上层做 ID 命名空间隔离 |

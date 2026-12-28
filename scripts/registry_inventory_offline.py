@@ -9,7 +9,7 @@
 
 数据来源：
   - entity_registry 快照：docs/superclean/snapshots/entity-registry-20261204/backfill.sql
-    （原文件 D:\\temp\\ai\\dsh-zhishu-memory\\entity-registry-20261204\\backfill.sql，sha256 记录在输出 JSON）
+    （原文件 D:\\temp\\ai\\zhishu-memory\\entity-registry-20261204\\backfill.sql，sha256 记录在输出 JSON）
   - 迁移里的表：migrations/*.sql 中 `create table [if not exists] mem.<name>`（去注释、去重）
   - doc.kind 线上分布：2026-12-23 通过 MCP 取得（硬编码在 LIVE_DOC_KIND，来源见文件内注释）
 """
@@ -28,7 +28,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_SNAPSHOT = os.path.join(
     REPO, "docs", "superclean", "snapshots", "entity-registry-20261204", "backfill.sql"
 )
-FALLBACK_SNAPSHOT = r"D:\temp\ai\dsh-zhishu-memory\entity-registry-20261204\backfill.sql"
+FALLBACK_SNAPSHOT = r"D:\temp\ai\zhishu-memory\entity-registry-20261204\backfill.sql"
 OUT_JSON = os.path.join(REPO, "docs", "superclean", "inventory-offline.json")
 
 # 2026-12-23 通过 zhishu-memory MCP 查 mem.doc 得到的线上 kind 分布（DB 直连当前不可用）。

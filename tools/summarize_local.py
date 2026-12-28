@@ -18,7 +18,7 @@ tool_calls 会退化成文本，纯 chat 补全稳定。本脚本只发纯 chat 
 - --dry-run   : 只列出将处理的条目，不调模型、不写文件
 - --only-ids  : 逗号分隔的 id，只处理这些条目（强制重跑，不受断点集合限制）
 
-输出：D:/temp/ai/dsh-zhishu-memory/summaries/<YYYYMMDD>.jsonl（追加写）
+输出：D:/temp/ai/zhishu-memory/summaries/<YYYYMMDD>.jsonl（追加写）
       字段 {id, path, summary, model, ms, reasoning_len, prompt_tokens,
             completion_tokens}；失败条目 summary=null 并附 error 字段。
 断点：扫描 summaries/ 全部 jsonl（跨日续跑），已出现过的 id 直接跳过；
@@ -58,7 +58,7 @@ PROMPT = ("只输出一段不超过80字的摘要正文，概括下面内容的�
 TIMEOUT_S = 180          # 单条（单次尝试）超时（thinking 开启后变慢，2026-12-08 调）
 RETRY = 1                # 失败重试 1 次 → 每条目最多 2 次尝试
 BODY_CAP = 60000         # 正文截断上限（当前候选最大 54148 字，实际上不截断）
-OUT_DIR = Path("D:/temp/ai/dsh-zhishu-memory/summaries")
+OUT_DIR = Path("D:/temp/ai/zhishu-memory/summaries")
 CONTAINER = "zhishu-mem-pg"
 DB = "mem"
 KINDS = ("event", "artifact", "note")

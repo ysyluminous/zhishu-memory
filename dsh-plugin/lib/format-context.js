@@ -13,7 +13,7 @@
 export const DEFAULT_BUDGET = 3000
 
 const HEADER = [
-  '## 记忆检索（dsh-zhishu-memory 自动注入 · 分层）',
+  '## 记忆检索（zhishu-memory 自动注入 · 分层）',
   '按「规则/红线 → 事项导航 → 相关文档」排列；与本次无关可忽略，要更多再调 search。',
   '',
 ]

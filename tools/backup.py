@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 _ROOT = pathlib.Path(__file__).resolve().parent.parent
-ENV_FILE = pathlib.Path(r"D:\code\dsh-zhishu-memory\docker\.env")
+ENV_FILE = pathlib.Path(r"D:\code\zhishu-memory\docker\.env")
 CONTAINER = "zhishu-mem-pg"
 OUT = _ROOT / "backups"
 

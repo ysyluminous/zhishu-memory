@@ -1,4 +1,4 @@
-"""以 41016 身份启动 dsh-zhishu-memory：凭据从 .secrets 读入环境变量，不落任何配置文件。
+"""以 41016 身份启动 zhishu-memory：凭据从 .secrets 读入环境变量，不落任何配置文件。
 
 2026-11-25 技术副总：`.env.local-dev` 里的 ZHISHU_DSN 已换成占位符（口令只许存一处）。
 但 todo/growth 类工具需要真实 DSN，所以改由本启动器在进程内注入环境变量，

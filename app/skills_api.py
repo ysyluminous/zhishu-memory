@@ -15,7 +15,7 @@ from starlette.responses import JSONResponse
 from . import skills
 from .task_board import write_auth
 
-log = logging.getLogger("dsh-zhishu-memory.skills-api")
+log = logging.getLogger("zhishu-memory.skills-api")
 
 
 def _qs(request: Request, key: str, default: str = "") -> str:

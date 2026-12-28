@@ -19,7 +19,7 @@
 
 | 数据 | 来源 | 日期 | 可信度 |
 |---|---|---|---|
-| `mem.entity_registry` 91 行 | `docs/superclean/snapshots/entity-registry-20261204/backfill.sql`（原 `D:\temp\ai\dsh-zhishu-memory\entity-registry-20261204\backfill.sql`，sha256 `b13310cf…a4cd769c`） | 2026-12-04 | 快照；线上现况待 Q3 核对 |
+| `mem.entity_registry` 91 行 | `docs/superclean/snapshots/entity-registry-20261204/backfill.sql`（原 `D:\temp\ai\zhishu-memory\entity-registry-20261204\backfill.sql`，sha256 `b13310cf…a4cd769c`） | 2026-12-04 | 快照；线上现况待 Q3 核对 |
 | 迁移里的 `mem.*` 表集合 | `migrations/*.sql` 去注释后正则 `create table [if not exists] mem.<name>` | 当前分支 HEAD `7c72800` | 静态解析；不等于线上实际表 |
 | `mem.doc` kind 分布 | 2026-12-23 通过 zhishu-memory MCP 查线上（父卡背景提供） | 2026-12-23 | 线上真实数字，但非直连；无法在本轮重跑 |
 | 架构层状态 | 父卡背景：vector off（bge-small, count 0）/ extract partial / quiz partial（quiz_daily 0）/ tombstone 0 | 2026-12-23 | 用于卡 05，不在本卡重查 |
@@ -28,7 +28,7 @@
 
 ## 2. DB 直连 blocked 记录（待确认项）
 
-- 现象：`pg.k3s.lan:31025/mem` TCP 可达；用 `D:\code\dsh-zhishu-memory\docker\.env` 的 `mem_pg_password` 连接 **认证失败**（旧密码）。
+- 现象：`pg.k3s.lan:31025/mem` TCP 可达；用 `D:\code\zhishu-memory\docker\.env` 的 `mem_pg_password` 连接 **认证失败**（旧密码）。
 - 原因：CNPG 新密码只在 k3s 节点 secret `mem-ha` 的 `superuserSecret`；本机没有 kubeconfig，也没有节点 ssh 密码。按任务要求未超过 10 分钟折腾凭据。
 - 需要的授权（二选一）：① 把 k3s secret `mem-ha` 的 superuserSecret 解出的密码经本机加密库注入环境变量 `MEM_DSN`；② 给一份只读账号 DSN。
 - 拿到后按顺序跑：

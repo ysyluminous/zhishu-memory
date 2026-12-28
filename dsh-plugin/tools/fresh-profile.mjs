@@ -74,8 +74,8 @@ const main = () => {
     name: 'dsh-profile-probe',
     private: true,
     ...(installMode ? {} : {
-      dependencies: { '@ysysluminous/dsh-zhishu-memory': `link:${packageRoot.replace(/\\/g, '/')}` },
-      dsh: { profile: { bundles: ['@ysysluminous/dsh-zhishu-memory'] } },
+      dependencies: { '@ysysluminous/zhishu-memory': `link:${packageRoot.replace(/\\/g, '/')}` },
+      dsh: { profile: { bundles: ['@ysysluminous/zhishu-memory'] } },
     }),
   }
   writeFileSync(join(profileDir, 'package.json'), `${JSON.stringify(profileManifest, null, 2)}\n`, 'utf8')
@@ -102,13 +102,13 @@ const main = () => {
     const added = runCli(['plugin', '--profile', 'probe', 'add', tarballPath.replace(/\\/g, '/')])
     const addedOut = `${added.stdout || ''}${added.stderr || ''}`
     if (added.status !== 0) finish(false, `dsh plugin add 退出码 ${added.status}`, { stdout: addedOut.slice(0, 600) })
-    const installed = join(profileDir, 'node_modules', '@ysysluminous', 'dsh-zhishu-memory')
+    const installed = join(profileDir, 'node_modules', '@ysysluminous', 'zhishu-memory')
     if (!existsSync(join(installed, 'package.json'))) finish(false, 'dsh plugin add 之后 node_modules 里没有这个包', { stdout: addedOut.slice(0, 400) })
   } else {
     const linkDir = join(profileDir, 'node_modules', '@ysysluminous')
     mkdirSync(linkDir, { recursive: true })
     try {
-      symlinkSync(packageRoot, join(linkDir, 'dsh-zhishu-memory'), 'junction')
+      symlinkSync(packageRoot, join(linkDir, 'zhishu-memory'), 'junction')
     } catch (error) {
       finish(false, '无法建立 node_modules 链接', { reason: String(error.message) })
     }
@@ -123,12 +123,12 @@ const main = () => {
   const problems = []
   if (missing.length) problems.push(`缺少行：${missing.join(', ')}`)
   if (drives.length) problems.push(`输出里有盘符路径：${drives.slice(0, 3).join(', ')}`)
-  if (!stdout.includes("name: '@ysysluminous/dsh-zhishu-memory'")) problems.push('没有解析到包根入口')
+  if (!stdout.includes("name: '@ysysluminous/zhishu-memory'")) problems.push('没有解析到包根入口')
   if (problems.length) finish(false, problems.join('；'), { stdout: stdout.slice(0, 800) })
 
   // 安装模式再确认一次：装进去的是完整包，版本和工作副本一致。
   if (installMode) {
-    const installedManifest = JSON.parse(readFileSync(join(profileDir, 'node_modules', '@ysysluminous', 'dsh-zhishu-memory', 'package.json'), 'utf8'))
+    const installedManifest = JSON.parse(readFileSync(join(profileDir, 'node_modules', '@ysysluminous', 'zhishu-memory', 'package.json'), 'utf8'))
     const localVersion = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).version
     if (installedManifest.version !== localVersion) {
       finish(false, '装进去的版本和当前工作副本不一致', { installed: installedManifest.version, local: localVersion })

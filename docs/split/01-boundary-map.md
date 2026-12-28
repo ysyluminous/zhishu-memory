@@ -1,4 +1,4 @@
-# 01 · dsh-zhishu-memory 拆分边界地图
+# 01 · zhishu-memory 拆分边界地图
 
 - 生成方式：`python scripts/scan_boundary_map.py`（只读 AST 扫描，可重跑）
 - 扫描基线：commit `8d3a909`；生成时间 2026-12-22T15:32:48+00:00

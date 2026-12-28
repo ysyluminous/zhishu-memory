@@ -1,6 +1,6 @@
 # 00 · 拆分总方案：可插拔 Memory Provider + 工作流两层
 
-- 分支：`feat/memory-split-20261222`（worktree `D:\code\dsh-zhishu-memory-wt\split`，基线 `7c72800`）
+- 分支：`feat/memory-split-20261222`（worktree `D:\code\zhishu-memory-wt\split`，基线 `7c72800`）
 - 父卡：`t-20261222-6e83e0`；子卡 01~06 全部落地，未部署生产（夜间禁部署）
 - 相关文档：`01-boundary-map.md`、`04-hyatlas-provider.md`、`05-boundary-violations.md`、`06-deploy-runbook.md`、`07-acceptance.md`
 

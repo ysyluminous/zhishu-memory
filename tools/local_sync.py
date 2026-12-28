@@ -155,24 +155,24 @@ WORKBUDDY_SESSION_PROJECTS = {
     "2026-11-19-13-01-18": "yunxiao/zhishu",
     "2026-11-22-22-08-11": "yunxiao/zhishu",
     "2026-11-23-21-57-42": "yunxiao/zhishu",
-    "2026-11-27-09-19-36": "dsh-zhishu-memory",
+    "2026-11-27-09-19-36": "zhishu-memory",
     "2026-11-30-09-26-32": "tcm-video",
-    "2026-11-30-21-29-07": "dsh-zhishu-memory",
-    "2026-12-01-09-18-42": "dsh-zhishu-memory",
-    "2026-12-02-14-20-58": "dsh-zhishu-memory",
-    "2026-12-02-14-45-59": "dsh-zhishu-memory",
-    "2026-12-02-15-12-24": "dsh-zhishu-memory",
-    "2026-12-02-21-46-19": "dsh-zhishu-memory",
-    "2026-12-03-08-43-46": "dsh-zhishu-memory",
+    "2026-11-30-21-29-07": "zhishu-memory",
+    "2026-12-01-09-18-42": "zhishu-memory",
+    "2026-12-02-14-20-58": "zhishu-memory",
+    "2026-12-02-14-45-59": "zhishu-memory",
+    "2026-12-02-15-12-24": "zhishu-memory",
+    "2026-12-02-21-46-19": "zhishu-memory",
+    "2026-12-03-08-43-46": "zhishu-memory",
     "2026-12-03-15-07-11": "yunxiao/zhishu",
     "2026-12-05-08-38-19": "libtv-video",
     "2026-12-05-10-23-52": "yunxiao/zhishu",
     "2026-12-05-10-42-55": "yunxiao/zhishu",
-    "2026-12-05-10-52-36": "dsh-zhishu-memory",
+    "2026-12-05-10-52-36": "zhishu-memory",
     "2026-12-05-15-32-27": "zhishu-local-ai",
-    "2026-12-05-19-11-28": "dsh-zhishu-memory",
-    "2026-12-05-19-22-33": "dsh-zhishu-memory",
-    "2026-12-05-21-15-04": "dsh-zhishu-memory",
+    "2026-12-05-19-11-28": "zhishu-memory",
+    "2026-12-05-19-22-33": "zhishu-memory",
+    "2026-12-05-21-15-04": "zhishu-memory",
     "2026-12-06-10-14-33": "yunxiao/zhishu",
     "2026-12-10-09-07-39": "nas-organizer",
     "2026-12-17-16-41-41": "winTool",
@@ -196,7 +196,7 @@ WORKBUDDY_SESSION_PROJECTS = {
 }
 # ~/.workbuddy/projects/<slug>/.workbuddy/memory 的显式项目（slug 本身即一段会话目录）
 WORKBUDDY_SLUG_PROJECTS = {
-    "c-Users-asywr-WorkBuddy-2026-11-11-10-15-00": "dsh-zhishu-memory",
+    "c-Users-asywr-WorkBuddy-2026-11-11-10-15-00": "zhishu-memory",
 }
 
 DIGEST_MAX_CHARS = 1500
@@ -269,7 +269,7 @@ def load_dsn(arg: str = "") -> str:
     if os.getenv("MEM_DSN_FILE"):
         cands.append(Path(os.getenv("MEM_DSN_FILE") or ""))
     cands += [
-        Path("D:/code/dsh-zhishu-memory/.secrets/mem-pg-k3s.dsn"),
+        Path("D:/code/zhishu-memory/.secrets/mem-pg-k3s.dsn"),
         REPO.parent / ".secrets" / "mem-pg-k3s.dsn",
         REPO / ".secrets" / "mem-pg-k3s.dsn",
         _home() / ".dsh" / "zhishu-memory" / "mem-pg-k3s.dsn",
@@ -289,7 +289,7 @@ def _data_dir() -> Path:
     raw = os.getenv("LOCAL_SYNC_DATA_DIR")
     if raw:
         return Path(raw)
-    main = Path("D:/code/dsh-zhishu-memory/data")
+    main = Path("D:/code/zhishu-memory/data")
     return main if main.is_dir() else (REPO / "data")
 
 
@@ -972,8 +972,8 @@ def _wb_memdir_project(mem_dir: Path) -> tuple[str, str, str]:
     try:
         rel_home = ws.relative_to(home)
         if rel_home.as_posix() == ".dsh/zhishu-memory/service":
-            return ("dsh-zhishu-memory", "tool/workbuddy/projects/dsh-zhishu-memory/memory/dsh-service",
-                    "[WorkBuddy·dsh-zhishu-memory]")
+            return ("zhishu-memory", "tool/workbuddy/projects/zhishu-memory/memory/dsh-service",
+                    "[WorkBuddy·zhishu-memory]")
     except ValueError:
         pass
     try:
@@ -1443,7 +1443,7 @@ def clean_existing_convs(conn, logger: Logger, *, dry_run: bool = False,
 def _read_prompt() -> dict[str, Any]:
     """提示词单一真源：服务端 data/compat/prompt.json（有就读），否则内置默认。"""
     for p in (_data_dir() / "compat" / "prompt.json",
-              Path("D:/code/dsh-zhishu-memory/data/compat/prompt.json")):
+              Path("D:/code/zhishu-memory/data/compat/prompt.json")):
         try:
             if p.is_file():
                 data = json.loads(p.read_text(encoding="utf-8"))

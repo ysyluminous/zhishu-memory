@@ -1,6 +1,6 @@
 """流水线后端（t-20261208-3513f0，P1）：两条流水线（摘要/向量）的配置、进度、日志、单批触发 + 常驻执行器。
 
-设计文档：D:/temp/ai/dsh-zhishu-memory/review/pipeline-panel-design-20261208.md（2026-12-08 账号主定）
+设计文档：D:/temp/ai/zhishu-memory/review/pipeline-panel-design-20261208.md（2026-12-08 账号主定）
 
 口径（复用优先，不建新表、不新增列）：
 - 配置：mem.prompt_template，一个 key 一行（pipeline-summarize-doc / pipeline-embed-entity）；
@@ -34,7 +34,7 @@ from .config import BASE, DATA_DIR, DEFAULT_USER
 from .json_out import SafeJSONResponse as JSONResponse
 from .task_board import _exec, _one, _rows
 
-log = logging.getLogger("dsh-zhishu-memory.pipeline")
+log = logging.getLogger("zhishu-memory.pipeline")
 
 PIPELINE_KEYS = ("pipeline-summarize-doc", "pipeline-embed-entity")
 KEY_SUMMARIZE = "pipeline-summarize-doc"

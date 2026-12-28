@@ -34,7 +34,7 @@ from .config import DEFAULT_USER, MEM_DSN
 from .console import _conn, _one, _rows
 from .json_out import SafeJSONResponse as JSONResponse
 
-log = logging.getLogger("dsh-zhishu-memory.client_device")
+log = logging.getLogger("zhishu-memory.client_device")
 
 TZ = timezone(timedelta(hours=8))
 ONLINE_WINDOW_MIN = max(1, int(os.getenv("CLIENT_ONLINE_WINDOW_MIN") or "5"))

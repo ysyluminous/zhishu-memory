@@ -1,6 +1,6 @@
 # 宿主插件（plugin/）
 
-zhishu-memory 的宿主适配层。所有代码放在这里，跟着 `dsh-zhishu-memory` 仓库走，方便跟踪、review 和提交。
+zhishu-memory 的宿主适配层。所有代码放在这里，跟着 `zhishu-memory` 仓库走，方便跟踪、review 和提交。
 
 ```text
 plugin/

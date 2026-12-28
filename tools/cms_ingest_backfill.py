@@ -22,7 +22,7 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, __file__.rsplit("\\", 1)[0] if "\\" in __file__ else ".")
-sys.path.insert(0, r"D:\code\dsh-zhishu-memory\tools")
+sys.path.insert(0, r"D:\code\zhishu-memory\tools")
 import cms_ingest as ci  # noqa: E402
 import research_sources as rs  # noqa: E402
 

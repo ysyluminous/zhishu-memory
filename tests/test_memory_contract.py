@@ -313,14 +313,14 @@ def test_self_provider_health_ok_and_configurable(monkeypatch):
 
     def opener(url, timeout=None):
         seen.append((url, timeout))
-        return _Resp({"ok": True, "service": "dsh-zhishu-memory"})
+        return _Resp({"ok": True, "service": "zhishu-memory"})
 
     monkeypatch.setenv("MEM_SELF_HEALTH_URL", "http://127.0.0.1:49999/health")
     monkeypatch.setenv("MEM_SELF_HEALTH_TIMEOUT", "0.5")
     p = SelfProvider(service_module=_FakeService(), opener=opener)
     res = p.health()
     assert res["ok"] is True and res["provider"] == "self" and res["status"] == 200
-    assert res["detail"]["service"] == "dsh-zhishu-memory"
+    assert res["detail"]["service"] == "zhishu-memory"
     assert seen == [("http://127.0.0.1:49999/health", 0.5)]
 
 

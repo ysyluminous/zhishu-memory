@@ -37,7 +37,7 @@ from .config import DEFAULT_USER
 from .json_out import SafeJSONResponse as JSONResponse
 from .task_board import _exec, _one, write_auth
 
-log = logging.getLogger("dsh-zhishu-memory.work_mode")
+log = logging.getLogger("zhishu-memory.work_mode")
 
 SUBJECT_TYPE = "work_mode"
 SUBJECT_ID = "owner"

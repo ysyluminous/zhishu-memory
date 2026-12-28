@@ -1,6 +1,6 @@
 ﻿# xprobe daily backup: pg_dump (custom format) -> local -> NAS (unc) + verify + rotation.
 # Manual:
-#   powershell -NoProfile -ExecutionPolicy Bypass -File D:\code\dsh-zhishu-memory\tools\xprobe_backup.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File D:\code\zhishu-memory\tools\xprobe_backup.ps1
 # Scheduled: daily 04:40, schtasks task "xprobe backup".
 # Keep: local newest 3, NAS newest 14. Local deletion REQUIRES a verified remote copy first.
 # Every run appends one line to logs\backup-errors.log (ok or fail); failure exits non-zero.
@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 
 $container   = 'xprobe-pg16'
 $dumpName    = 'xprobe'
-$localDir    = 'D:\code\dsh-zhishu-memory\backups'
+$localDir    = 'D:\code\zhishu-memory\backups'
 $nasRoot     = '/volume5/16t2/vault/backup/xprobe'
 $keepLocal   = 3
 $keepNas     = 14

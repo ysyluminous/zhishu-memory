@@ -1,6 +1,6 @@
 # 方案补充：安装方式差异 / 一键安装向导 / ctx-panel 首版规格
 
-对接 `ONE-PLUGIN-PLAN.md`。已拍板：包名 `@zhishu/dsh-zhishu-memory`；ctx-panel 首版 = 显示 + 「立即压缩」按钮。
+对接 `ONE-PLUGIN-PLAN.md`。已拍板：包名 `@zhishu/zhishu-memory`；ctx-panel 首版 = 显示 + 「立即压缩」按钮。
 
 ## 一、plugin_manager 一条命令 vs install.ps1：到底差在哪
 
@@ -36,10 +36,10 @@
 
 | 步 | 动作 | 失败时 |
 |---|---|---|
-| 1 | 检测包本身：`node_modules\@zhishu\dsh-zhishu-memory` 是否存在、patch 是否有条目 | 提示"用官方安装器装一次"并给命令 |
+| 1 | 检测包本身：`node_modules\@zhishu\zhishu-memory` 是否存在、patch 是否有条目 | 提示"用官方安装器装一次"并给命令 |
 | 2 | 检测 docker 与容器 `zhishu-mem-pg` / `zhishu-qdrant`；不存在则 `docker run`（端口 41023/41024，卷挂本地） | 给"没装 Docker"的可读提示，不静默 |
 | 3 | 等 PG 就绪（`select 1`），不存在 `mem` 库则创建 | 展示最后 20 行容器日志 |
-| 4 | 检测 41012：`/health` 必须返回 `service=dsh-zhishu-memory` | 调 `launch-mem-service.ps1` 拉起，等 30s |
+| 4 | 检测 41012：`/health` 必须返回 `service=zhishu-memory` | 调 `launch-mem-service.ps1` 拉起，等 30s |
 | 5 | 自检三项：`/health`、`mem.doc` 条数、`/search` 返回一条 | 失败项标红并给修复建议 |
 | 6 | 全部绿 → 显示「已就绪」，把结果写进 `~/.dsh/zhishu-memory/settings.json` 的 `setupDone: true` | — |
 

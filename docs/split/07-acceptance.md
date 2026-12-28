@@ -1,7 +1,7 @@
 # 07 · 验收证据汇总（夜间执行体自测，待独立验收）
 
-- 分支：`feat/memory-split-20261222`（worktree `D:\code\dsh-zhishu-memory-wt\split`，基线 `7c72800`）
-- 工作区纪律：只在本 worktree 新增/提交；未触碰主工作区 `D:\code\dsh-zhishu-memory`；未部署 k3s / 未改线上表结构 / 未删数据 / 未改现有 41012 路由行为 / 未改 `docker/` 现有配置
+- 分支：`feat/memory-split-20261222`（worktree `D:\code\zhishu-memory-wt\split`，基线 `7c72800`）
+- 工作区纪律：只在本 worktree 新增/提交；未触碰主工作区 `D:\code\zhishu-memory`；未部署 k3s / 未改线上表结构 / 未删数据 / 未改现有 41012 路由行为 / 未改 `docker/` 现有配置
 - 本文件所在提交（06 卡）hash 见 `git log --oneline -1 -- docs/split/07-acceptance.md`（自引用无法写自身 hash）
 
 ## 子卡状态总览
@@ -41,10 +41,10 @@
 - `python -m pytest tests/test_core_imports.py -q` → **7 passed, 1 warning in 10.18s**
 - `python scripts/check_core_imports.py` → `core 模块扫描 32 个；越界 import（新增）= 0；存量豁免 = 7`（白名单 6 对：`service→actions/agent_pipeline/todo_store`、`archive_tools→task_board`、`sys_delete_api→task_board`、`trash_tools→task_board`，共 7 处）
 - 本地 41018 起服务并 curl `/health`：
-  - 启动日志：`[dsh-zhishu-memory-core] host=127.0.0.1 port=41018 tools=29 mcp_path=/mcp` + `Uvicorn running on http://127.0.0.1:41018`
+  - 启动日志：`[zhishu-memory-core] host=127.0.0.1 port=41018 tools=29 mcp_path=/mcp` + `Uvicorn running on http://127.0.0.1:41018`
   - `GET /health` → **HTTP 200**，响应摘要：
     ```json
-    {"ok":true,"service":"dsh-zhishu-memory","require_key":false,"bind":"loopback","host":"127.0.0.1","in_container":false,"exposed":"loopback","auth_today":{"day":"2026-12-22","counts":{},"rows":0},"gate_partial_today":{"day":"2026-12-22","total":0,"partial":0,"alert":false}}
+    {"ok":true,"service":"zhishu-memory","require_key":false,"bind":"loopback","host":"127.0.0.1","in_container":false,"exposed":"loopback","auth_today":{"day":"2026-12-22","counts":{},"rows":0},"gate_partial_today":{"day":"2026-12-22","total":0,"partial":0,"alert":false}}
     ```
 - 只挂 core：29 个 `@mcp.tool`（core 组）+ 32 个 core REST 路径 + 6 个 core register（context/trash/sys_delete/client_device/archive/conv），单测断言挂载工具集与 work 工具集无交集、且无 work 路由；不启动 work 后台 loop
 - 说明：`run_memory_core.py` 通过 `app.mcp_server` 复用现有工具处理函数（import 全量模块但不挂 work 工具/路由）

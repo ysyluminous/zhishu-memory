@@ -36,7 +36,7 @@ import psycopg
 
 from .config import MEM_DSN
 
-log = logging.getLogger("dsh-zhishu-memory.writeback_sweep")
+log = logging.getLogger("zhishu-memory.writeback_sweep")
 
 TZ = timezone(timedelta(hours=8))
 CFG_KEY = "writeback_sweep.config"

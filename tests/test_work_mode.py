@@ -1,7 +1,7 @@
 """work_mode 单测（t-20261207-63bca4）：自由模式/决策模式单一真源 + ask 分支。
 
 运行：
-    cd D:\\code\\dsh-zhishu-memory
+    cd D:\\code\\zhishu-memory
     $env:MEM_DSN="postgresql://postgres:<pwd>@127.0.0.1:41023/mem?sslmode=disable"
     python -m pytest tests/test_work_mode.py -q
 

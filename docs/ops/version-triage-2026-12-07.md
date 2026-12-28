@@ -175,7 +175,7 @@
 - `cloud/owner/20261125-f82ddc07.md`｜decision｜2026-11-26T11:02｜【更正】zhishu 思路台文件已随 09cedc1 baseline 入库（非“未提交”），后续 1f34b37 又统一了请求出口
   - 【对上一条交付记录（pending/20261125-fba3f2e7）的更正：文件已入库，不是“未提交”】  上文说「未 commit / 不 push / 不部署」，那是交付当时的真实状态；但 2026-11-25 本次汇总时重新核对 git，事实已经变了：  1) 思路台文件已全部入库：commit 09cedc
 - `cloud/owner/20261126-68b293c9.md`｜event｜2026-11-26T01:30｜更正：.secrets\keys 是目录不存在，不是空目录
-  - 【事实更正】翻开关前置那条里的「`.secrets\keys` 目录为空」**说法不准**：实测 `D:\code\dsh-zhishu-memory\.secrets\keys` 的 `Test-Path = False`——**目录根本不存在**，不是空目录。`.secrets\` 本身存在，里面只有三把 `mem
+  - 【事实更正】翻开关前置那条里的「`.secrets\keys` 目录为空」**说法不准**：实测 `D:\code\zhishu-memory\.secrets\keys` 的 `Test-Path = False`——**目录根本不存在**，不是空目录。`.secrets\` 本身存在，里面只有三把 `mem
 - `cloud/owner/20261126-917efa69.md`｜event｜2026-11-26T01:11｜【更正条】41012 暴露窗口 19h33m（非 87s）+ 根因是 .env 的 HOST
   - 【更正条】41012 暴露窗口不是 87 秒，是 **19h33m44s**（70424s），87 秒只是尾段。被更正的是 `cloud/owner/20261126-193f9ae5.md`（原文只记 87 秒）。  ① **主段** `2026-11-25T13:29:56 → 2026-11-26T09:03:4
 - `cloud/owner/20261126-2ebbe8df.md`｜event｜2026-11-26T01:00｜【更正条】进料队列 T0=11-13，11-26 为第 14 天

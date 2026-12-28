@@ -1,5 +1,5 @@
 {
-  "name": "@dsh-zhishu-memory/opencode-plugin",
+  "name": "@zhishu-memory/opencode-plugin",
   "version": "0.1.0",
   "private": true,
   "type": "module",

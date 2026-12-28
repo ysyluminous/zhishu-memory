@@ -42,7 +42,7 @@ from .console_auth import session_from_request, api_key_owner as console_api_key
 from . import work_window as ww
 from .task_board import _exec, _one, audit, create_card, move_card, write_auth
 
-log = logging.getLogger("dsh-zhishu-memory.asks")
+log = logging.getLogger("zhishu-memory.asks")
 
 _TS = "to_char({col} at time zone 'Asia/Shanghai','YYYY-MM-DD HH24:MI')"
 STATUS = ("pending", "answered", "deferred", "cancelled", "expired")

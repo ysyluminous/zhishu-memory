@@ -7,7 +7,7 @@
 # 新服务（带事项树 / 导航层）被顶掉，gate 直接返回 503。
 #
 # 这个脚本放在本目录，让 mem-float 有正规入口，不必再落到旧目录。
-# 启动前先探活：41012 已经是 dsh-zhishu-memory 在服务，就直接退出，不要抢端口。
+# 启动前先探活：41012 已经是 zhishu-memory 在服务，就直接退出，不要抢端口。
 
 param(
     [string]$ServiceDir = $PSScriptRoot,
@@ -21,8 +21,8 @@ $ErrorActionPreference = 'Continue'
 try {
     $probe = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/health" -UseBasicParsing -TimeoutSec 2
     $health = $probe.Content | ConvertFrom-Json
-    if ($health.ok -and $health.service -eq 'dsh-zhishu-memory') {
-        Write-Host "[launch] $Port 已被 dsh-zhishu-memory 占用，跳过启动"
+    if ($health.ok -and $health.service -eq 'zhishu-memory') {
+        Write-Host "[launch] $Port 已被 zhishu-memory 占用，跳过启动"
         exit 0
     }
     if ($health.ok) {

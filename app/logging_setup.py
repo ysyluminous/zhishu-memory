@@ -108,10 +108,10 @@ def configure() -> dict:
                    for h in root.handlers):
             root.addHandler(_handler(LOG_DIR / "service.log", level, cfg["maxMB"]))
         # uvicorn 自己的 logger 默认不向 root 冒泡，单独接一下，否则启动/异常都看不到。
-        for name in ("uvicorn", "uvicorn.error", "uvicorn.access", "dsh-zhishu-memory.gate"):
+        for name in ("uvicorn", "uvicorn.error", "uvicorn.access", "zhishu-memory.gate"):
             lg = logging.getLogger(name)
             lg.setLevel(level)
-            if name != "dsh-zhishu-memory.gate":
+            if name != "zhishu-memory.gate":
                 lg.propagate = True
         # 访问日志单独一条腿：root 是 warn 时它会被吞掉，所以自己挂 handler、自己定 INFO。
         if cfg.get("access"):
@@ -165,7 +165,7 @@ def start_janitor(interval_seconds: int = 3600) -> None:
             try:
                 removed = prune()
                 if removed:
-                    logging.getLogger("dsh-zhishu-memory.logs").info(
+                    logging.getLogger("zhishu-memory.logs").info(
                         "pruned old logs: %s", ", ".join(removed)
                     )
             except Exception:

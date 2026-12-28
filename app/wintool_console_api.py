@@ -31,7 +31,7 @@ from .json_out import SafeJSONResponse as JSONResponse
 from .task_board import _rows
 from .wintool_run_api import _bad, _body, _uid
 
-log = logging.getLogger("dsh-zhishu-memory.wintool-console")
+log = logging.getLogger("zhishu-memory.wintool-console")
 
 ASK_STATE = {
     "pending": ("pending", "deferred"),

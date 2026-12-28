@@ -51,7 +51,7 @@ len=551  grams=119   best_cover=0.1709   above_floor= 0
 
 ## 四、同类截断扫描（全库 `[:N]`，py/js/ps1）
 
-扫 `dsh-zhishu-memory` 与复盘手 `scripts/` 全部 py/js/mjs/ps1，条件 `[:N]` 且 N≥20：
+扫 `zhishu-memory` 与复盘手 `scripts/` 全部 py/js/mjs/ps1，条件 `[:N]` 且 N≥20：
 **命中 461 处 / 200 个文件**。按「是否进入检索输入」分三类：
 
 | 类别 | 数量 | 处置 | 代表位置 |

@@ -22,7 +22,7 @@ from typing import Any
 
 from . import skills
 
-log = logging.getLogger("dsh-zhishu-memory.skills-mcp")
+log = logging.getLogger("zhishu-memory.skills-mcp")
 
 
 def register_skills_tools(mcp, need_user) -> None:  # noqa: ANN001

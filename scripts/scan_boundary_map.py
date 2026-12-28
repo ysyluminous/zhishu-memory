@@ -282,7 +282,7 @@ def render_markdown(data: dict) -> str:
     for m in mods:
         by_owner[m["owner"]].append(m)
     L = []
-    L.append("# 01 · dsh-zhishu-memory 拆分边界地图")
+    L.append("# 01 · zhishu-memory 拆分边界地图")
     L.append("")
     L.append(f"- 生成方式：`python scripts/scan_boundary_map.py`（只读 AST 扫描，可重跑）")
     L.append(f"- 扫描基线：commit `{data['baseline_commit']}`；生成时间 {data['generated_at']}")

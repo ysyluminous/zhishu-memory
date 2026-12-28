@@ -26,7 +26,7 @@ from . import growth_log as growth
 from . import keys as keys_svc
 
 mcp = FastMCP(
-    "dsh-zhishu-memory",
+    "zhishu-memory",
     instructions=(
         "做事顺序（强制，所有任务一致）：① 先读规则/红线 → ② 认事项（当前属于哪一支、"
         "已有什么结论）→ ③ 读该事项下的文档；文档不全就先深挖或补文档，再动手。"
@@ -49,7 +49,7 @@ mcp.add_middleware(McpAuditMiddleware())
 # 注意：这个服务是被 mem-float 用 `cmd /c start /b` + stdio:'ignore' 拉起的，
 # stderr 直接进黑洞——所以只写 stderr 等于没写。这里显式挂一个文件 handler，
 # 由 app/logging_setup.py 统一按 logEnabled / logMaxMB / logKeepDays 管理。
-_log = logging.getLogger("dsh-zhishu-memory.gate")
+_log = logging.getLogger("zhishu-memory.gate")
 if not _log.handlers:
     _log.setLevel(logging.ERROR)
     _log.propagate = False  # 只进 gate-error.log，不跟 service.log 重复记
@@ -446,7 +446,7 @@ async def health(_: Request) -> JSONResponse:
         _exposed = "network"
     return JSONResponse({
         "ok": True,
-        "service": "dsh-zhishu-memory",
+        "service": "zhishu-memory",
         "require_key": require_key_now(),
         "bind": _bind,
         "host": HOST,

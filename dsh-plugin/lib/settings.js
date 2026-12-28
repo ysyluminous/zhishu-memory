@@ -61,7 +61,7 @@ export const KNOBS = [
   { key: 'memoryMcpDir', type: 'text', group: 'setup', format: 'path', default: '' },
   // 默认给一个公开仓库：新机器上「一键装环境」的 memory 步因此直接可用，
   // 不用先自己去找 Git 地址；想换就改这一项。
-  { key: 'memoryMcpRepo', type: 'text', group: 'setup', format: 'git', default: 'https://github.com/ysyluminous/dsh-zhishu-memory.git' },
+  { key: 'memoryMcpRepo', type: 'text', group: 'setup', format: 'git', default: 'https://github.com/ysyluminous/zhishu-memory.git' },
   { key: 'pythonBin', type: 'text', group: 'setup', format: 'path', default: '' },
 
   // 记忆服务本体（原来是 .env 里的那些项）。面板改完重启服务即生效；

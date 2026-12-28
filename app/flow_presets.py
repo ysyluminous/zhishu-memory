@@ -19,7 +19,7 @@ import psycopg
 
 from .config import MEM_DSN
 
-log = logging.getLogger("dsh-zhishu-memory.flow_presets")
+log = logging.getLogger("zhishu-memory.flow_presets")
 
 PRECHECK_FLOW_ID = "flow:precheck-v1"
 PROMPT_KEY = "flow.precheck-v1"

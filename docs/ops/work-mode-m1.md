@@ -60,7 +60,7 @@ help/capabilities：`_HELP_GUIDE.tools` 已登记两项，`capabilities().tools`
 ## 4. 自测
 
 ```
-cd D:\code\dsh-zhishu-memory
+cd D:\code\zhishu-memory
 $env:MEM_DSN="postgresql://postgres:<pwd>@127.0.0.1:41023/mem?sslmode=disable"
 python -m pytest tests/test_work_mode.py -q
 ```

@@ -15,7 +15,7 @@
 环境变量：
   MEM_DSN                 复用 app/config.py 的读取口径；未设置时从 app.config 取
   OPENCODE_AGENTS_DIR     默认 ~/.config/opencode/agents
-  POST_SYNC_BACKUP_ROOT   默认 D:/temp/ai/dsh-zhishu-memory/backup-20261207
+  POST_SYNC_BACKUP_ROOT   默认 D:/temp/ai/zhishu-memory/backup-20261207
 
 设计约束（2026-12-07，t-20261207-ab4886）：
   - 幂等：输出里不出现时间戳/随机量，只由 mem.post 行内容和 schema 版本决定。
@@ -38,7 +38,7 @@ from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 AGENTS_DIR = Path(os.getenv("OPENCODE_AGENTS_DIR") or (Path.home() / ".config" / "opencode" / "agents"))
-BACKUP_ROOT = Path(os.getenv("POST_SYNC_BACKUP_ROOT") or "D:/temp/ai/dsh-zhishu-memory/backup-20261207")
+BACKUP_ROOT = Path(os.getenv("POST_SYNC_BACKUP_ROOT") or "D:/temp/ai/zhishu-memory/backup-20261207")
 
 # schema 版本：模板块有实质改动时 +1，让所有 md 重新渲染一次
 SCHEMA = 1

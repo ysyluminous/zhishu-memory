@@ -1,4 +1,4 @@
-# 智枢记忆套件（@ysysluminous/dsh-zhishu-memory）
+# 智枢记忆套件（@ysysluminous/zhishu-memory）
 #
 # 一个包、四个 loader 行，四行各自独立启停；卸载/禁用不需要拆包。
 #
@@ -9,7 +9,7 @@
 - insert:
     # 1) 记忆桥：开工前 gate 查记忆，收工后写回（含上下文编排，MEM_CTX_SWAP=1 才真替换）
     - id: zhishu-memory
-      name: '@ysysluminous/dsh-zhishu-memory'
+      name: '@ysysluminous/zhishu-memory'
       config:
         baseUrl: 'http://127.0.0.1:41012'
         limit: 3
@@ -19,7 +19,7 @@
     #    2026-11-18：从 1 改回 8。1 是每轮都插，既吵又每轮多走一步；
     #    而且旧代码把纯字符串塞进收件箱，是「开了插件就发不出消息」的真因（已修）。
     - id: ctx-guard
-      name: '@ysysluminous/dsh-zhishu-memory/ctx-guard'
+      name: '@ysysluminous/zhishu-memory/ctx-guard'
       config:
         enabled: true
         mode: smart
@@ -28,14 +28,14 @@
 
     # 3) 红线守卫：不可逆动作在工具层先批红，命中即写审计
     - id: redline-guard
-      name: '@ysysluminous/dsh-zhishu-memory/redline'
+      name: '@ysysluminous/zhishu-memory/redline'
       config: {}
 
     # 4) 记忆服务悬浮开关 + 工作台：宿主侧控制口 41033 + 页面右下角胶囊
     #    serviceDir / python / launcher 留空即按 homedir() 推导；要自定义就在
     #    工作台「配置」里改，或在这里显式写。
     - id: mem-float
-      name: '@ysysluminous/dsh-zhishu-memory/mem-float'
+      name: '@ysysluminous/zhishu-memory/mem-float'
       config:
         port: 41033
         serviceUrl: 'http://127.0.0.1:41012'
@@ -45,6 +45,6 @@
     #    回滚（恢复 41034 独立监听）：把下面改成 standalonePort: 41034，或设环境变量
     #    MEM_CTX_PANEL_PORT=41034，然后重载 DSH；其它地方不用动。
     - id: ctx-panel
-      name: '@ysysluminous/dsh-zhishu-memory/ctx-panel'
+      name: '@ysysluminous/zhishu-memory/ctx-panel'
       config:
         ladder: '40/50/60'

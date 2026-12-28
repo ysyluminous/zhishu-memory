@@ -31,7 +31,7 @@ from .config import DEFAULT_USER, MEM_DSN
 from .console import _count, _rows
 from .task_board import _exec
 
-log = logging.getLogger("dsh-zhishu-memory.skills")
+log = logging.getLogger("zhishu-memory.skills")
 
 _TS = "to_char({col} at time zone 'Asia/Shanghai','YYYY-MM-DD HH24:MI')"
 

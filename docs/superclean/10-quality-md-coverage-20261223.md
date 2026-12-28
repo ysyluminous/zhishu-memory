@@ -16,7 +16,7 @@
 - opencode/catpaw：删除 1,584 条（opencode 1,290 条注入/系统提示 + catpaw 294 条续接摘要）；catpaw 475 条保留真实任务的模板消息改写为任务原文。
 - WorkBuddy：旧口径 2,090 条改写（还原 `<user_query>`/去 `<system-reminder>`）、160 条删除（纯上下文）；旧导入非 text 残留删除 42 条 tool-result/cb_summary 等、改写 4 条。
 - 5 个 >64MB jsonl 流式补采：写入 11,521 条（清洗跳过 113 条垃圾），没有丢整文件。
-- 清洗备份：`D:/code/dsh-zhishu-memory/data/compat/backups/sessions-clean-20261223-*.jsonl`；重跑 `--clean-existing --dry-run` 为 0 变更（幂等）。
+- 清洗备份：`D:/code/zhishu-memory/data/compat/backups/sessions-clean-20261223-*.jsonl`；重跑 `--clean-existing --dry-run` 为 0 变更（幂等）。
 
 清洗后 DB 核对（2026-12-23 16:0x）：
 - `mem.conv_message`：opencode 13,332 条 / WorkBuddy 37,432 条 / catpaw 8,579 条；空文本 0；系统注入/续接/摘要/`expert_instructions` 前缀命中 0（仅剩少量正文里自然提到标签的合法 assistant 文本）。
@@ -36,7 +36,7 @@
 - 妙手 37 篇（memory/daily 23 + MEMORY.md + automations 5 + desk_default_workspace 10），822,177 字符。
 
 项目关联（AI 逐个读内容归类，映射表在 `tools/local_sync.py` 的 `WORKBUDDY_SESSION_PROJECTS`/`WORKBUDDY_SLUG_PROJECTS`；仓库内 `.workbuddy` 走路径推断）：
-- `dsh-zhishu-memory`：仓库根 `.workbuddy`、`~/.dsh/zhishu-memory/service`、及多段 WorkBuddy 会话/归档；
+- `zhishu-memory`：仓库根 `.workbuddy`、`~/.dsh/zhishu-memory/service`、及多段 WorkBuddy 会话/归档；
 - `yunxiao/zhishu`、`yunxiao/ysy-new`（含 money）、`yunxiao/x-observe-probe`、`yunxiao/zdt`、`yunxiao/buildd`、`yunxiao/photo`、`yunxiao/zhishu-build-8eba803`；
 - `ai-native-self`、`zhishu-local-ai`、`winTool`、`nas-organizer`、`libtv-video`、`tcm-video`、`x-creator`、`xlf`、`devops`（Docker/Clash/Windows 死机排查等）、`x-observe-probe` 归档等；
 - `_global`（全局根文档/记忆）与 `archive/*`（无法归具体项目的历史归档会话）。
@@ -45,4 +45,4 @@
 
 - 新增单测 `tests/test_local_sync_quality.py`：6 passed（覆盖三工具清洗、user_query 提取、模板剥离保留任务、截断前清洗逻辑）。
 - 复跑 `python tools/local_sync.py --only up --json`：opencode docs 0 变更、WorkBuddy 401 文件 0 消息/0 文档变更、catpaw docs 0 变更（仅正常新增 1 条新消息）；`--clean-existing --dry-run` 0 变更。
-- 本次纯本地脚本 + PG 数据修复，不需要重打/重部署服务端镜像；winTool 的「上行」按钮调用主仓库 `D:/code/dsh-zhishu-memory/tools/local_sync.py`，该文件已同步本版。
+- 本次纯本地脚本 + PG 数据修复，不需要重打/重部署服务端镜像；winTool 的「上行」按钮调用主仓库 `D:/code/zhishu-memory/tools/local_sync.py`，该文件已同步本版。

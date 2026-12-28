@@ -64,7 +64,7 @@ def _one(sql: str, params: tuple[Any, ...] = ()) -> dict[str, Any] | None:
 # 管理面（面向人）的参数辅助函数：非法值静默取默认，**不**回 400。
 # 2026-11-30 定：页面弹 400 只是让用户看一行英文错误，收益为零；
 # 但保留默认也要留痕——非法值被忽略时记一行 warn（参数名 + 收到值）。
-_log = logging.getLogger("dsh-zhishu-memory.console")
+_log = logging.getLogger("zhishu-memory.console")
 
 
 def _limit(request: Request, default: int = 50, cap: int = 200) -> int:

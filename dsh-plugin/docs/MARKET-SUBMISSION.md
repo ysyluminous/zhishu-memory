@@ -7,14 +7,14 @@
 
 | # | 条件 | 现在 | 谁做 |
 |---|---|---|---|
-| 1 | 仓库对匿名访问可见 | ❌ `GET api.github.com/repos/ysyluminous/dsh-zhishu-memory` 返回 404（私有） | 你：把仓库转 public，或新建公开仓库 |
+| 1 | 仓库对匿名访问可见 | ❌ `GET api.github.com/repos/ysyluminous/zhishu-memory` 返回 404（私有） | 你：把仓库转 public，或新建公开仓库 |
 | 2 | 仓库里能看到这份源码 | ❌ `git ls-files dsh-plugin` = 0（上游仓库没跟踪这个目录） | 你：`git add dsh-plugin && git commit && git push` |
 | 3 | npm 上有可安装版本 | ⏸ 未发布（打包已验证：24 文件 / 69 KB） | 你：确认 scope 后 `npm publish --access public` |
 
 包名与 scope 二选一：
 
-- 保留 `@ysysluminous/dsh-zhishu-memory` → 需要 npm 上有 `@ysysluminous` 组织；
-- 改成 `@ysyluminous/dsh-zhishu-memory` 或无 scope 的 `dsh-zhishu-memory` → 我可以改，改完重跑 `npm run verify` 即可。
+- 保留 `@ysysluminous/zhishu-memory` → 需要 npm 上有 `@ysysluminous` 组织；
+- 改成 `@ysyluminous/zhishu-memory` 或无 scope 的 `zhishu-memory` → 我可以改，改完重跑 `npm run verify` 即可。
 
 ## 二、发布命令（第 3 条就位后）
 
@@ -30,8 +30,8 @@ npm publish --access public
 
 新建 issue：<https://github.com/polang233/dsh-plugin-index/issues/new?template=plugin-add.yml>
 
-- **插件名 / npm 包名**：`@ysysluminous/dsh-zhishu-memory`（或改后的名字）
-- **仓库地址**：`https://github.com/ysyluminous/dsh-zhishu-memory`（目录 `dsh-plugin`）
+- **插件名 / npm 包名**：`@ysysluminous/zhishu-memory`（或改后的名字）
+- **仓库地址**：`https://github.com/ysyluminous/zhishu-memory`（目录 `dsh-plugin`）
 - **许可证**：MIT
 - **Logo**：仓库内 `dsh-plugin/icon.svg`（594 B，无脚本）
 - **分类建议**：Memory（记忆）/ Tools（工具）
@@ -49,14 +49,14 @@ npm publish --access public
 ## 四、收录后的徽章（放进 README，把包名换成实际名字）
 
 ```md
-[![开放插件市场](https://img.shields.io/endpoint?url=https%3A%2F%2Fdshopen.org%2Fbadge%2F%40ysysluminous%2Fdsh-zhishu-memory.json)](https://dshopen.org/zh/plugins/%40ysysluminous/dsh-zhishu-memory/)
+[![开放插件市场](https://img.shields.io/endpoint?url=https%3A%2F%2Fdshopen.org%2Fbadge%2F%40ysysluminous%2Fzhishu-memory.json)](https://dshopen.org/zh/plugins/%40ysysluminous/zhishu-memory/)
 ```
 
 ## 五、本地自己验证（不用等收录）
 
 ```bash
 node tools/verify.mjs                                   # 3 秒，三道闸门
-dsh plugin --profile <干净profile> add @ysysluminous/dsh-zhishu-memory
+dsh plugin --profile <干净profile> add @ysysluminous/zhishu-memory
 ```
 
 装好之后胶囊会自己弹到「配置」页：先看三张卡是不是绿的，再决定要不要点「执行安装」。

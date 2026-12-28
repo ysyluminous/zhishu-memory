@@ -928,7 +928,7 @@ export function apply(ctx, config = {}) {
       title: '',
       event_id: eventId,
       meta: {
-        via: 'dsh-zhishu-memory-plugin',
+        via: 'zhishu-memory-plugin',
         stage: 'full',
         turn,
         raw_chars: rawChars,

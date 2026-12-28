@@ -1,4 +1,4 @@
-"""self provider：懒加载包装现有 dsh-zhishu-memory 服务函数（不复制业务逻辑）。"""
+"""self provider：懒加载包装现有 zhishu-memory 服务函数（不复制业务逻辑）。"""
 from __future__ import annotations
 
 import json

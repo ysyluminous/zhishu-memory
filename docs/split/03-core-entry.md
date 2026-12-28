@@ -18,8 +18,8 @@ curl.exe http://127.0.0.1:41018/health
 
 ## 冒烟结果（自测）
 
-- 启动日志：`[dsh-zhishu-memory-core] host=127.0.0.1 port=41018 tools=29 mcp_path=/mcp`
-- `GET http://127.0.0.1:41018/health` → **HTTP 200** `{"ok":true,"service":"dsh-zhishu-memory","require_key":false,"bind":"loopback","host":"127.0.0.1","in_container":false,"exposed":"loopback",...}`
+- 启动日志：`[zhishu-memory-core] host=127.0.0.1 port=41018 tools=29 mcp_path=/mcp`
+- `GET http://127.0.0.1:41018/health` → **HTTP 200** `{"ok":true,"service":"zhishu-memory","require_key":false,"bind":"loopback","host":"127.0.0.1","in_container":false,"exposed":"loopback",...}`
 
 ## core → work 导入检查
 

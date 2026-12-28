@@ -27,7 +27,7 @@ from typing import Any
 from .json_out import SafeJSONResponse as JSONResponse  # 统一出口
 from .task_board import _exec, _one  # 与 pipeline_api 同一套 PG 访问
 
-log = logging.getLogger("dsh-zhishu-memory.loop")
+log = logging.getLogger("zhishu-memory.loop")
 
 TZ = timezone(timedelta(hours=8))
 CFG_KEY = "loop.config"

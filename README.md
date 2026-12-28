@@ -1,4 +1,4 @@
-# dsh-zhishu-memory
+# zhishu-memory
 
 > 一个给 AI agent 用的**长期记忆服务**：MCP 协议 + REST 镜像，PostgreSQL 存储，按 API key 做用户隔离。
 > 目标不是"能存能搜"，而是**记得住、查得回、写得进、改不了历史**。
@@ -79,7 +79,7 @@ pg16、python 服务、前端各一个容器，端口沿用 41023 / 41012，只�
 
 ```bash
 git clone <this repo>
-cd dsh-zhishu-memory
+cd zhishu-memory
 python -m pip install -r requirements.txt
 cp .env.example .env      # 改成本地库连接
 python run.py             # 默认监听 127.0.0.1，MCP 在 /mcp

@@ -13,7 +13,7 @@
 
 ```powershell
 # 1.1 代码与单测（在 worktree/目标分支根目录）
-cd D:\code\dsh-zhishu-memory-wt\split
+cd D:\code\zhishu-memory-wt\split
 python -m pytest tests/test_memory_contract.py tests/test_hyatlas_provider.py tests/test_core_imports.py tests/test_split_boundaries.py -q
 # 期望：43 passed
 python scripts/check_core_imports.py
@@ -30,7 +30,7 @@ $env:MEM_CORE_HOST='127.0.0.1'; $env:MEM_CORE_PORT='41018'
 python run_memory_core.py
 # 另开窗口：
 curl.exe http://127.0.0.1:41018/health
-# 期望 HTTP 200 且 {"ok":true,"service":"dsh-zhishu-memory",...}
+# 期望 HTTP 200 且 {"ok":true,"service":"zhishu-memory",...}
 # 可选：验证 MCP 面只含 core 工具（29 个 + core 动态工具），无 collab_task_*/team_*/asks 等 work 工具
 ```
 

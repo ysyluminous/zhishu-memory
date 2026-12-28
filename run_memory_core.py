@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""dsh-zhishu-memory core 组独立入口。
+"""zhishu-memory core 组独立入口。
 
 用法（在仓库根目录）：
     python run_memory_core.py
@@ -55,7 +55,7 @@ def main() -> None:
 
     app = make_app()
     print(
-        f"[dsh-zhishu-memory-core] host={host} port={port} tools={len(CORE_TOOL_NAMES)} "
+        f"[zhishu-memory-core] host={host} port={port} tools={len(CORE_TOOL_NAMES)} "
         f"mcp_path=/mcp",
         flush=True,
     )

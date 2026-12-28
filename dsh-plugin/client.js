@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: '@ysysluminous/dsh-zhishu-memory',
+  id: '@ysysluminous/zhishu-memory',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
@@ -46,7 +46,7 @@ window.__ModuleLoader__.load({
         checking: '检测中',
         offline: '控制器离线',
         title: '智枢记忆套件',
-        subtitle: '记忆服务（Python · dsh-zhishu-memory）',
+        subtitle: '记忆服务（Python · zhishu-memory）',
         pageSubtitle: '用户记忆库的入口：概览、配置、会话检索、实体、汇集与备份。',
         openPage: '打开工作台',
         panelLabel: '智枢记忆',
@@ -208,7 +208,7 @@ window.__ModuleLoader__.load({
         mcpNoClients: '24h 内没有客户端连上来。',
         mcpNoCalls: '还没有调用记录。',
         mcpBusy: '正在处理…',
-        mcpLegacyHint: '当前连的服务没有本地面板接口（/keys 或 /console/api/mcp 不可用）——这通常是旧的 memory-mcp。切到 dsh-zhishu-memory 之后，这里就能管 Key 和看审计。',
+        mcpLegacyHint: '当前连的服务没有本地面板接口（/keys 或 /console/api/mcp 不可用）——这通常是旧的 memory-mcp。切到 zhishu-memory 之后，这里就能管 Key 和看审计。',
         backupNow: '立即备份',
         backupLast: '上次备份',
         backupDir: '目录',
@@ -372,7 +372,7 @@ window.__ModuleLoader__.load({
         checking: 'Checking',
         offline: 'Controller offline',
         title: 'Zhishu memory suite',
-        subtitle: 'Memory service (Python · dsh-zhishu-memory)',
+        subtitle: 'Memory service (Python · zhishu-memory)',
         pageSubtitle: 'Entry point for the owner memory store: overview, config, conversation search, entities, collect and backups.',
         openPage: 'Open workbench',
         panelLabel: 'Zhishu memory',
@@ -533,7 +533,7 @@ window.__ModuleLoader__.load({
         mcpNoClients: 'No client connected in the last 24h.',
         mcpNoCalls: 'No calls yet.',
         mcpBusy: 'Working…',
-        mcpLegacyHint: 'The connected service has no local panel API (/keys or /console/api/mcp unavailable) — usually the old memory-mcp. Keys and audit light up after switching to dsh-zhishu-memory.',
+        mcpLegacyHint: 'The connected service has no local panel API (/keys or /console/api/mcp unavailable) — usually the old memory-mcp. Keys and audit light up after switching to zhishu-memory.',
         backupNow: 'Back up now',
         backupLast: 'Last backup',
         backupDir: 'Directory',

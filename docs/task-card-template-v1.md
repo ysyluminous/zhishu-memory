@@ -47,7 +47,7 @@
 ## 四、校验脚本
 
 `tools/task_card_validate.py`：
-- 用法（dsh-zhishu-memory 容器内 `PYTHONPATH=/app`）：`python tools/task_card_validate.py --check <card_id>` 或 `--coverage`。
+- 用法（zhishu-memory 容器内 `PYTHONPATH=/app`）：`python tools/task_card_validate.py --check <card_id>` 或 `--coverage`。
 - `--check`：单卡输出缺失键/弱项（handoff_script 长度、steps 首条是否含认领、acceptance 是否含独立验收）。
 - `--coverage`：全库必填键覆盖率 + 不合格卡清单，写 mem.doc review/task-card-coverage-<date>.md。
 - 只读校验，不做批量更新。

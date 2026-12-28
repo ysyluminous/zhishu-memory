@@ -166,8 +166,8 @@
   - 本人复核：①镜像 zhishu-mem-app:20261211dispatch(203e2607fb10) 已部署，/health ok；②gate 仍 39 条规则、ctx 正常；③容器内 `_pick_ai('code')` 返回 None（所有渠道 last_seen 为空），trae-cn manual_on
 - `cloud/owner/pending/20261209-825f8d0a.md`｜decision｜2026-12-09T04:28｜【P0-C2】强制规则渲染压缩落地（t-20261209-4d0347，commit ba4ed90+4c29d79）：gate_fast 的 mandatory 规则渲染从 240 字 snippet 改为 title+80 字摘要（正文
   - 【P0-C2】强制规则渲染压缩落地（t-20261209-4d0347，commit ba4ed90+4c29d79）：gate_fast 的 mandatory 规则渲染从 240 字 snippet 改为 title+80 字摘要（正文 doc_get 按需取），37 条全量保留；预算口径改为整块含 mandato
-- `cloud/owner/pending/20261209-ee24438d.md`｜decision｜2026-12-08T20:19｜晨报状态修正（2026-12-09，post:auditor）：D:/temp/ai/dsh-zhishu-memory/review/morning-20261209.md 中「集群 PG 恢复未完成」不成立，已按父会话给定事实改为已完成
-  - 晨报状态修正（2026-12-09，post:auditor）：D:/temp/ai/dsh-zhishu-memory/review/morning-20261209.md 中「集群 PG 恢复未完成」不成立，已按父会话给定事实改为已完成——Pod pg-6d885bbd5d-d2p8q Running 1/1、re
+- `cloud/owner/pending/20261209-ee24438d.md`｜decision｜2026-12-08T20:19｜晨报状态修正（2026-12-09，post:auditor）：D:/temp/ai/zhishu-memory/review/morning-20261209.md 中「集群 PG 恢复未完成」不成立，已按父会话给定事实改为已完成
+  - 晨报状态修正（2026-12-09，post:auditor）：D:/temp/ai/zhishu-memory/review/morning-20261209.md 中「集群 PG 恢复未完成」不成立，已按父会话给定事实改为已完成——Pod pg-6d885bbd5d-d2p8q Running 1/1、re
 - `cloud/owner/rejected/20261209-bb02e04a.md`｜decision｜2026-12-08T20:15｜更正：集群内 PG16 恢复成功（6093/47174/5944 对账一致）
   - 【更正】2026-12-09 04:50 独立复核：集群内 PG 恢复已成功，此前『超时止损』结论作废。实测（31.11 上 kubectl exec）：pg-6d885bbd5d-d2p8q Running 1/1 restartCount=0 钉在 31.11；mem.doc=6093、mem.conv_messa
 - `cloud/owner/20261209-fc4ac8ab.md`｜decision｜2026-12-08T17:03｜向量批量上限 50→500 并通过实测；自动向量改为 200/8分钟，剩余 387 条一两轮清完
@@ -179,7 +179,7 @@
 - `cloud/owner/pending/20261208-32c0ed97.md`｜decision｜2026-12-08T02:23｜rel_link 支持 project: 前缀实体节点（项目实体可直接建边，不再借 topic 中转）。改动仅 app/collab.py：①_EDGE_ID_TYPES 加 "project"（app/collab.py:779-780）
   - rel_link 支持 project: 前缀实体节点（项目实体可直接建边，不再借 topic 中转）。改动仅 app/collab.py：①_EDGE_ID_TYPES 加 "project"（app/collab.py:779-780）→ _edge_node_kind 对 project:xxx 解析为 ("pr
 - `cloud/owner/20261208-4c17db5c.md`｜rule｜2026-12-08T02:09｜【强制】定时任务改为接力模式：每轮写下一轮 next-task.json，禁止同一模板死循环
-  - 2026-12-08 账号主定：定时任务必须**接力**，不许同一个模板死循环。  一、每轮结束必须写「下一轮接力单」 - 位置：D:/temp/ai/dsh-zhishu-memory/flywheel/next-task.json - 字段：round / focus / tasks[] / next_hint /
+  - 2026-12-08 账号主定：定时任务必须**接力**，不许同一个模板死循环。  一、每轮结束必须写「下一轮接力单」 - 位置：D:/temp/ai/zhishu-memory/flywheel/next-task.json - 字段：round / focus / tasks[] / next_hint /
 - `cloud/owner/20261208-603c8773.md`｜rule｜2026-12-08T00:06｜【强制】全自动改为会话级+模型级：qiniu/teleai/linux-qwen 为默认免额度自动池
   - 2026-12-08 账号主定：全自动从"全局模式"改为**会话级 + 模型级**策略。  一、免额度池（默认全自动，可以一直跑） - qiniu/conatus-free（七牛免费） - teleai/xing4.1-preview（天翼星辰MaaS） - zlai-remote（Linux Qwen4，经 zhis
 - `cloud/owner/pending/20261208-a65c81e1.md`｜decision｜2026-12-07T17:29｜summarize_local.py 双修复完成（只改 tools/summarize_local.py，git status 确认未动其它文件）：①摘要混入前言——PROMPT 改为「只输出一段不超过80字的摘要正文…不要输出思考过程/要

@@ -34,7 +34,7 @@ from .config import DEFAULT_USER
 from .json_out import SafeJSONResponse as JSONResponse
 from .task_board import _exec, _one, _rows
 
-log = logging.getLogger("dsh-zhishu-memory.agent")
+log = logging.getLogger("zhishu-memory.agent")
 
 AGENT_PREFIX = "agents/"
 SHARED_PREFIX = "shared/"

@@ -4,6 +4,6 @@
 # 停止：删除 HKCU:\...\Run 的 zhishu-agent-loop（或 taskkill 对应 powershell）
 # 频率/预算：tools/agent_loop.py 读 app/pipeline_config.py（merge_window_sec / daily_token_budget）。
 while ($true) {
-  python D:\code\dsh-zhishu-memory\tools\agent_loop.py --once --limit 10 *>> D:\code\yunxiao\zhishu\data\pipeline\agent_loop_ps.log
+  python D:\code\zhishu-memory\tools\agent_loop.py --once --limit 10 *>> D:\code\yunxiao\zhishu\data\pipeline\agent_loop_ps.log
   Start-Sleep -Seconds 600
 }

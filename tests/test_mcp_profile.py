@@ -136,7 +136,7 @@ def test_core_profile_lists_only_core(monkeypatch):
 
 
 def test_invalid_profile_falls_back_to_full_e2e(monkeypatch, caplog):
-    with caplog.at_level(logging.WARNING, logger="dsh-zhishu-memory.mcp_profile"):
+    with caplog.at_level(logging.WARNING, logger="zhishu-memory.mcp_profile"):
         ms = _reload(monkeypatch, "banana")
     assert ms.MCP_PROFILE == "full"
     assert _listed(ms.mcp) == LIVE_TOOLS_112
