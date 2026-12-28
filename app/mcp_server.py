@@ -544,11 +544,50 @@ from .team_engine import register_team  # noqa: E402
 
 register_team(mcp)
 
+# 长期目标 Goal（/console/api/goals*，2026-12-26）：对齐妙手 GoalMode 的状态机，
+# 目标 1—N 任务卡（collab_task.goal_id），群聊 goal 意图自动立目标+建卡。
+from .goals import register_goals  # noqa: E402
+
+register_goals(mcp)
+
+# 账号主授权台账（/console/api/grants*，2026-12-26）：记录「这类操作已授权」，可撤销/过期/次数；
+# 硬红线（密钥导出/删数据/付费/公网暴露/绕过备份）不可预授权。
+from .owner_grants import register_grants  # noqa: E402
+
+register_grants(mcp)
+
+# 上下文归一（2026-12-26 t-20261226-47eaf9）：/console/api/context/* 路由
+from .context_engine import register_context  # noqa: E402
+
+register_context(mcp)
+
+# 上下文归一 P1（2026-12-26 t-20261226-fcc3b4）：岗位/员工记忆 + 亲和 + 交接
+from .context_p1 import register_context_p1  # noqa: E402
+
+register_context_p1(mcp)
+
+# 上下文归一 P2（2026-12-26 t-20261226-2153cb）：碎片整理/审计/软归档
+from .context_p2 import register_context_p2  # noqa: E402
+
+register_context_p2(mcp)
+
+# 任务卡工作日志子表（2026-12-27 t-20261227-35eb65）：/console/api/collab/{task/work-log,work-logs,work-logs/facets}
+from .work_log import register_work_log  # noqa: E402
+
+register_work_log(mcp)
+
 # 客户端设备注册表（/console/api/client*，卡 t-20261220-49b8a3）：手机/桌面共用
 # /console/api/* 时登记设备与在线态；鉴权沿用同一个中间件，不另造门。
 from .client_device import register_client_device  # noqa: E402
 
 register_client_device(mcp)
+
+# N9 设备一次性配对码（/console/api/client/pairing/*，2026-12-26）：owner start →
+# 手机无 key claim 换新 api key（只存 hash，明文回一次）+ 设备登记；claim 走
+# ConsoleAuthMiddleware EXEMPT，双因子与一次性消费在 handler 内。
+from .client_pairing import register_client_pairing  # noqa: E402
+
+register_client_pairing(mcp)
 
 
 # 组织体系（/console/api/org*）：2026-12-01 用户拍板「全部执行」
@@ -681,6 +720,22 @@ register_wintool_run(mcp)
 from .wintool_console_api import register_wintool_console  # noqa: E402
 
 register_wintool_console(mcp)
+
+# 第一目标（2026-12-25 账号主授权）：手机⇄Windows 互联
+# FG1 模型管理（/console/api/ai/vendors*、/models*）+ FG2A 实时对话（/console/api/ai/chat/*）。
+# 鉴权复用 ConsoleAuthMiddleware；模型层复用 llm_vendor/llm_model，对话层新表 ai_chat_*。
+from .ai_models import register_ai_models  # noqa: E402
+
+register_ai_models(mcp)
+from .ai_chat import register_ai_chat  # noqa: E402
+
+register_ai_chat(mcp)
+
+# 内部类型化记忆接口（方案 C 控制面，/internal/memory/*；服务令牌鉴权，不挂 ConsoleAuth）：
+# 给 zhishu-agent HttpMemoryAdapter 用，与 MCP 工具共用 service.* 底层。
+from .memory_internal import register_memory_internal  # noqa: E402
+
+register_memory_internal(mcp)
 
 # 协作任务 MCP 工具（t-20261201-3722ba，2026-12-01 用户定）：
 # 让任意接了本 MCP 的 AI 一步看到待办任务、认领、续心跳、收口，不用手写 curl。
