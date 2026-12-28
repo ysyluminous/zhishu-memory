@@ -26,7 +26,7 @@ from .config import DEFAULT_USER, MEM_DSN
 from .console import _conn, _one, _rows
 from .task_board import _exec
 
-log = logging.getLogger("dsh-zhishu-memory.team_crew")
+log = logging.getLogger("zhishu-memory.team_crew")
 
 # 环境口径：
 #   TEAM_BOSS_POST   指定 boss 岗位（post id / post_key / 名字片段），留空自动识别
@@ -319,12 +319,14 @@ def flow_start(flow_id: str, crew_id: str, user_id: str = "") -> bool:
 
 
 def flow_finish(flow_id: str, intent: str = "", title: str = "", main_card: str = "",
-                state: str = "done", error: str = "", user_id: str = "") -> bool:
+                state: str = "done", error: str = "", goal_id: str = "",
+                user_id: str = "") -> bool:
     uid = user_id or DEFAULT_USER
     n = _exec(
         """update mem.team_flow set state=%s, intent=%s, title=%s, main_card=%s,
-            error=%s, finished_at=now() where user_id=%s and id=%s""",
-        (state, intent, title[:200], main_card[:60], error[:500], uid, flow_id),
+            error=%s, goal_id=%s, finished_at=now() where user_id=%s and id=%s""",
+        (state, intent, title[:200], main_card[:60], error[:500],
+         (goal_id or "")[:60], uid, flow_id),
     )
     return int(n or 0) == 1
 
