@@ -75,7 +75,28 @@ def list_keys(user_id: str) -> list[dict[str, Any]]:
     ]
 
 
+def _mint_key() -> tuple[str, str]:
+    """生成 (明文, sha256 摘要)；全站唯一生成口径，create_key / create_hashed_key 共用。"""
+    key = KEY_PREFIX + secrets.token_urlsafe(24)
+    digest = hashlib.sha256(key.encode()).hexdigest()
+    return key, digest
+
+
 def create_key(user_id: str, name: str = "", note: str = "", limit: int = MAX_KEYS) -> dict[str, Any]:
+    return _insert_key(user_id, name=name, note=note, limit=limit, store_plain=True)
+
+
+def create_hashed_key(user_id: str, name: str = "", note: str = "", limit: int = MAX_KEYS) -> dict[str, Any]:
+    """只在库里存 hash（key_plain=NULL）的新 key，明文只在本次返回值里出现一次。
+
+    配对接入（app/client_pairing.py）走这条：与 create_key 同一 KEY_PREFIX /
+    token_urlsafe(24) / sha256 口径，resolve_user 与面板列表照常认；区别只在
+    不把明文落盘（面板对这把 key 显示「未存明文」）。
+    """
+    return _insert_key(user_id, name=name, note=note, limit=limit, store_plain=False)
+
+
+def _insert_key(user_id: str, *, name: str, note: str, limit: int, store_plain: bool) -> dict[str, Any]:
     label = clean_name(name)
     note_clean = " ".join((note or "").split())[:200]
     with _connect() as c:
@@ -85,8 +106,7 @@ def create_key(user_id: str, name: str = "", note: str = "", limit: int = MAX_KE
             )
             if int(cur.fetchone()[0]) >= limit:
                 raise ValueError(f"Key 数量到上限（{limit} 个），先吊销不用的再生成")
-            key = KEY_PREFIX + secrets.token_urlsafe(24)
-            digest = hashlib.sha256(key.encode()).hexdigest()
+            key, digest = _mint_key()
             cur.execute(
                 "insert into mem.app_user (id,name) values (%s,%s) on conflict (id) do nothing",
                 (user_id, user_id),
@@ -94,7 +114,7 @@ def create_key(user_id: str, name: str = "", note: str = "", limit: int = MAX_KE
             cur.execute(
                 """insert into mem.api_key (key_hash,user_id,name,note,key_plain)
                    values (%s,%s,%s,%s,%s) returning created_at""",
-                (digest, user_id, label, note_clean, key),
+                (digest, user_id, label, note_clean, key if store_plain else None),
             )
             created = cur.fetchone()[0]
         c.commit()

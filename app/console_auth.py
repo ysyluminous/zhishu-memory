@@ -59,8 +59,11 @@ REVIEW_TOKEN = (os.getenv("MEM_REVIEW_TOKEN") or "").strip()
 
 COOKIE = "zhishu_session"
 GUARD_PREFIX = "/console/api/"
-# 精确放行：登录三件 + 健康检查。登录口不能被自己的门挡死。
-EXEMPT = ("/console/api/login", "/console/api/logout", "/console/api/auth-status", "/healthz")
+# 精确放行：登录三件 + 健康检查 + 设备配对 claim（2026-12-26 N9）。
+# 登录口不能被自己的门挡死；配对 claim 是手机端「无 owner key 换新 key」的唯一入口，
+# 门内鉴权由 handler 自己做（code+token 双因子 + 未过期 + 未使用 CAS，见 app/client_pairing.py）。
+EXEMPT = ("/console/api/login", "/console/api/logout", "/console/api/auth-status", "/healthz",
+          "/console/api/client/pairing/claim")
 
 _ITERATIONS = 240_000
 _MAX_FAILS = 8
