@@ -56,6 +56,7 @@ class ConflictError(ValueError):
 # 应用侧幂等兜底（生产以 migrations/2026-12-25-ai-chat.sql 为准；同 team_ws 风格）。
 _SCHEMA_DDL = (
     "alter table mem.llm_vendor add column if not exists protocol text not null default 'openai'",
+    "alter table mem.llm_model add column if not exists concurrency integer not null default 1",
 )
 _schema_ready = False
 
@@ -118,6 +119,7 @@ def _model_view(row: dict[str, Any]) -> dict[str, Any]:
         "model": model,
         "label": label,
         "max_tokens": max_tokens,
+        "concurrency": max(1, int(row.get("concurrency") or 1)),
         "is_default": bool(row.get("is_default")),
         "enabled": bool(row.get("enabled", True)),
         "created_at": row.get("created_at"),
@@ -133,7 +135,7 @@ _VENDOR_SELECT = (
     "from mem.llm_vendor v "
 )
 
-_MODEL_COLS = "id, vendor_id, model_id, label, max_output, is_default, enabled, created_at"
+_MODEL_COLS = "id, vendor_id, model_id, label, max_output, coalesce(concurrency,1) as concurrency, is_default, enabled, created_at"
 
 
 # ── 供应商 CRUD ─────────────────────────────────────────────────────────────

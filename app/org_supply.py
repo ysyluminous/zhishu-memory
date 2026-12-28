@@ -252,7 +252,7 @@ def model_save(body: dict[str, Any], user_id: str | None = None) -> dict[str, An
         raise ValueError("id 必填（在列表里改，不要手造 id）")
     sets, vals = [], []
     for col, cast in (("label", str), ("description", str), ("context_len", int),
-                      ("max_output", int), ("priority_order", int)):
+                      ("max_output", int), ("priority_order", int), ("concurrency", int)):
         if col in (body or {}):
             sets.append(f"{col}=%s")
             vals.append(cast((body or {})[col]))
