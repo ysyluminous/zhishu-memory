@@ -17,12 +17,15 @@ from . import apikey_crypto
 _SELECT = """
     select m.id            as model_pk,
            m.model_id      as model_id,
+           m.label         as label,
+           m.is_default    as is_default,
            m.context_len   as context_len,
            m.max_output    as max_output,
            m.priority_order as priority_order,
            m.is_free       as is_free,
            v.id            as vendor_id,
            v.vendor_key    as vendor_key,
+           v.name          as vendor_name,
            v.base_url      as base_url,
            v.auth_style    as auth_style,
            v.api_key_enc   as api_key_enc,
@@ -59,6 +62,12 @@ def find_model_by_pk(model_pk: str, user_id: str = "") -> dict | None:
     """按主键取一条模型行（与供应商 join），给「指定模型跑摘要」这类用途。"""
     rows = _rows(_SELECT + " and m.id = %s limit 1", (user_id or DEFAULT_USER, model_pk))
     return rows[0] if rows else None
+
+
+def list_enabled_models(user_id: str = "") -> list[dict]:
+    """全部可用模型行（enabled + 供应商 active），默认优先、免费优先、排序升序。"""
+    uid = user_id or DEFAULT_USER
+    return _rows(_SELECT + " order by m.is_default desc, m.is_free desc, m.priority_order, m.id", (uid,))
 
 
 def endpoint_for_row(row: dict):

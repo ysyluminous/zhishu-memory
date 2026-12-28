@@ -38,14 +38,14 @@ from .json_out import SafeJSONResponse as JSONResponse
 from .service import _conn
 from .task_board import _exec, _one, _rows
 
-log = logging.getLogger("dsh-zhishu-memory.agent_run")
+log = logging.getLogger("zhishu-memory.agent_run")
 
 RUN_STATUSES = ("queued", "running", "paused", "blocked", "done", "failed", "cancelled")
 ACTIVE_STATUSES = ("queued", "running", "paused", "blocked")
 PAUSABLE = ("queued", "running", "blocked")
 STEP_KINDS = ("plan", "tool", "ask", "review", "emit", "custom")
 STEP_STATUSES = ("pending", "running", "done", "failed", "skipped")
-SOURCES = ("console", "wintool", "api", "test")
+SOURCES = ("console", "wintool", "api", "test", "ai-chat")
 MAX_LIMIT = 200
 MAX_STEPS_PER_RUN = 500
 

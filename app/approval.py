@@ -27,10 +27,25 @@ from typing import Any
 from .config import DATA_DIR, MEM_DSN
 from .service import _conn
 
-log = logging.getLogger("dsh-zhishu-memory.approval")
+log = logging.getLogger("zhishu-memory.approval")
 
 POLICY_PATH = DATA_DIR / "rules" / "approval_policy.json"
 HISTORY_PATH = DATA_DIR / "audit" / "approval_policy_history.jsonl"
+
+# ai-chat 本地只读工具（t-20261225-336772，winTool 侧自带路径/字节/条数/白名单/超时兜底）。
+# 仅这 4 个纳入内置免审批基线；check() 仍先跑 dangerous_action_patterns → 命中即 deny，
+# 所以 win_shell 的危险命令不会因白名单放行。
+AI_CHAT_READONLY_TOOLS = ("win_list_dir", "win_read_file",
+                          "win_list_processes", "win_shell")
+
+# 2026-12-25 R2（t-20261225-018c81 验收）：危险 shell 命令词先判 deny；
+# 只认独立 token（前后为空白/引号/括号等），不误伤 dir/type/echo、也不误伤路径里的 move/rm 目录名。
+SHELL_DANGER_PATTERN = (
+    r"(?<![^\s\"'\[,])(?:del|erase|rd|rmdir|format|shutdown|taskkill|"
+    r"reg\s+delete|sc\s+delete|rm|mv|move)(?![^\s\"'\]\},])"
+)
+# 旧策略文件的 dangerous_action_patterns 也是整表替换；这段作为安全基线并入，避免旧文件漏掉。
+BASELINE_DANGEROUS_PATTERNS = (SHELL_DANGER_PATTERN,)
 
 # 默认策略：白名单只放「本机只读检索 / dev 副本目录写文件 / 记忆草稿」这类低危动作。
 DEFAULT_POLICY: dict[str, Any] = {
@@ -38,8 +53,9 @@ DEFAULT_POLICY: dict[str, Any] = {
     "working_hours": {"start": 8, "end": 22, "tz": "local"},
     # 完全免审批的工具名（对应 agent_pipeline.TOOL_WHITELIST 的子集）。
     # wintool_cmd：winTool 长任务步骤的抽象工具名（低危自定义命令；危险命令仍由下方清单拦）。
+    # AI_CHAT_READONLY_TOOLS：ai-chat 本地只读工具（t-20261225-336772）；危险动作仍先判 deny。
     "allow_tools": ["read_source", "link_graph", "obs_act", "verify_citation",
-                    "request_review", "wintool_cmd"],
+                    "request_review", "wintool_cmd", *AI_CHAT_READONLY_TOOLS],
     # 受限写：限定可写路径前缀（dev 副本目录），命中前缀才免审批，否则转人工。
     "scoped_write_tools": {
         "write_extract": {"allow_path_prefixes": ["data/dev/", "D:/dev/", "/app/data/dev/"]},
@@ -53,6 +69,7 @@ DEFAULT_POLICY: dict[str, Any] = {
         r"(webhook|slack|telegram|企业微信|邮件外发|外发消息|send_message)",
         r"\bsudo\b|\b提权\b|\badministrator\b",
         r"(红线|redline|AGENTS\.md|\.cursorrules)",
+        SHELL_DANGER_PATTERN,
     ],
     "deny_message": "命中危险动作清单，默认全拦；如确需执行请走人工接管并线下拍板",
 }
@@ -82,6 +99,20 @@ def load_policy() -> dict[str, Any]:
                 p = _deep_merge(DEFAULT_POLICY, raw)
     except Exception:  # noqa: BLE001
         log.exception("approval_policy 读取失败，回落内置默认")
+    # 旧版策略文件的 allow_tools 是整表替换；内置基线兜底这 4 个只读工具，
+    # 避免线上旧 approval_policy.json 未增列时静默挡回 ai-chat 工具回环。
+    allowed = list(p.get("allow_tools") or [])
+    for name in AI_CHAT_READONLY_TOOLS:
+        if name not in allowed:
+            allowed.append(name)
+    p["allow_tools"] = allowed
+    # 同理：旧策略文件的 dangerous_action_patterns 整表覆盖会漏掉危险 shell 命令词，
+    # 安全基线必须并回（危险动作只增不减）。
+    patterns = list(p.get("dangerous_action_patterns") or [])
+    for pat in BASELINE_DANGEROUS_PATTERNS:
+        if pat not in patterns:
+            patterns.append(pat)
+    p["dangerous_action_patterns"] = patterns
     return p
 
 
