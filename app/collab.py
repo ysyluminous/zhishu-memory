@@ -29,7 +29,7 @@ from .config import DEFAULT_USER, MEM_DSN
 from .console import _conn, _count, _one, _rows
 from .task_board import _exec
 
-log = logging.getLogger("dsh-zhishu-memory.collab")
+log = logging.getLogger("zhishu-memory.collab")
 
 _VALID_ROLE = ("worker", "arbiter", "human")
 _VALID_HEALTH = ("ok", "degraded", "down", "unknown")
@@ -548,6 +548,7 @@ deadline: Any = None, want_ai: str = "", want_model: str = "",
 want_post: str = "",
 importance: int = 0, urgency: int = 0,
 template: str = "v1",
+goal_id: str = "",
 user_id: str | None = None) -> dict[str, Any]:
     """brief=交底包 {background,constraints[],do[],dont[],acceptance[],acceptance_check,handoff_hint,review_by}；
     deadline=ISO 时间串。让承接 AI 0 上下文也能开工、知道怎么验收、超时找谁。
@@ -594,16 +595,32 @@ user_id: str | None = None) -> dict[str, Any]:
         imp, urg = _heuristic_roi(t, kind, deadline)
         heuristics = True
     roi, quad = _roi_calc(imp, urg)
-    _exec(
-        """insert into mem.collab_task
-             (id, user_id, title, kind, capability, requirement, parent_card, state, brief, deadline,
-              want_ai, want_model, want_post, importance, urgency, roi_score, quadrant)
-           values (%s,%s,%s,%s,%s,%s,%s,'pending',%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-        (tid, uid, t[:200], kind or "task", capability or "", requirement or "", parent_card or "",
-         json.dumps(bdict, ensure_ascii=False), _parse_dt(deadline),
-         str(want_ai or "")[:60], str(want_model or "")[:200], wp[:60], imp, urg, roi, quad))
+    gid = str(goal_id or "").strip()[:60]
+    if gid:
+        # 挂长期目标：校验目标存在；goal_id 列由 2026-12-26-mem-goal.sql 提供
+        g = _one("select id from mem.goal where user_id=%s and id=%s", (uid, gid))
+        if not g:
+            raise ValueError(f"目标不存在: {gid}")
+        _exec(
+            """insert into mem.collab_task
+                 (id, user_id, title, kind, capability, requirement, parent_card, state, brief, deadline,
+                  want_ai, want_model, want_post, importance, urgency, roi_score, quadrant, goal_id)
+               values (%s,%s,%s,%s,%s,%s,%s,'pending',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (tid, uid, t[:200], kind or "task", capability or "", requirement or "", parent_card or "",
+             json.dumps(bdict, ensure_ascii=False), _parse_dt(deadline),
+             str(want_ai or "")[:60], str(want_model or "")[:200], wp[:60], imp, urg, roi, quad, gid))
+    else:
+        _exec(
+            """insert into mem.collab_task
+                 (id, user_id, title, kind, capability, requirement, parent_card, state, brief, deadline,
+                  want_ai, want_model, want_post, importance, urgency, roi_score, quadrant)
+               values (%s,%s,%s,%s,%s,%s,%s,'pending',%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (tid, uid, t[:200], kind or "task", capability or "", requirement or "", parent_card or "",
+             json.dumps(bdict, ensure_ascii=False), _parse_dt(deadline),
+             str(want_ai or "")[:60], str(want_model or "")[:200], wp[:60], imp, urg, roi, quad))
     _event("note", to_ai="", task_id=tid, payload={"title": t, "kind": kind or "task",
-                                                   "roi": roi, "quadrant": quad}, user_id=uid)
+                                                   "roi": roi, "quadrant": quad,
+                                                   "goal_id": gid}, user_id=uid)
     log.info("collab task created %s kind=%s roi=%.1f quadrant=%s heuristics=%s",
              tid, kind, roi, quad, heuristics)
     # MCP 回执附带角色前提块（54432b③）：want_post 有值时以 post 拼块，供转发话术直接用。
@@ -613,7 +630,7 @@ user_id: str | None = None) -> dict[str, Any]:
         post_block = role_preflight_block(prow)
     return {"ok": True, "id": tid, "roi_score": roi, "quadrant": quad,
             "importance": imp, "urgency": urg, "heuristics": heuristics,
-            "want_post": wp, "post_block": post_block}
+            "want_post": wp, "goal_id": gid, "post_block": post_block}
 
 
 CARD_BRIEF_REQUIRED = ("task_id", "type", "priority", "references",
@@ -684,7 +701,7 @@ def validate_card_brief(brief: dict[str, Any]) -> list[str]:
 _TASK_META_FIELDS = ("id", "title", "kind", "capability", "requirement", "state",
                      "ai_id", "attempt", "max_attempt", "created_at", "updated_at",
                      "deadline", "importance", "urgency", "roi_score", "quadrant",
-                     "want_ai", "want_post", "want_model", "parent_card")
+                     "want_ai", "want_post", "want_model", "parent_card", "goal_id")
 
 
 def _task_public_row(t: dict[str, Any]) -> dict[str, Any]:
@@ -707,7 +724,7 @@ def _task_public_row(t: dict[str, Any]) -> dict[str, Any]:
 
 
 def task_list(state: str = "", limit: int = 100, sort: str = "roi",
-              quadrant: str = "", parent_card: str = "",
+              quadrant: str = "", parent_card: str = "", goal_id: str = "",
               user_id: str | None = None) -> dict[str, Any]:
     """任务列表：state 过滤；sort=roi（默认，roi_score desc, created_at asc）或 deadline；
     quadrant=Q1..Q4 过滤；parent_card=父任务 id（传父=只拉该父的子级，树视图懒加载用；
@@ -725,6 +742,9 @@ def task_list(state: str = "", limit: int = 100, sort: str = "roi",
     if parent_card:
         where.append("parent_card=%s")
         params.append(parent_card)
+    if goal_id:
+        where.append("goal_id=%s")
+        params.append(goal_id)
     wsql = " and ".join(where)
     order = ("roi_score desc, created_at asc" if sort == "roi" else "deadline asc nulls last, created_at asc")
     rows = _rows(f"select * from mem.collab_task where {wsql} order by {order} limit %s",
@@ -809,6 +829,26 @@ def dispatch(task_id: str, capability: str | None = None, ai_id: str | None = No
     # 双轨解析（t-20261202-54432b）：显式 ai_id > want_post→post.bound_tool > want_ai > 自动选。
     chosen = ""
     wp = str(t.get("want_post") or "").strip()
+    affinity_hit: dict[str, Any] | None = None
+    # 上下文归一 P1：没有任何显式岗位/通道时，按最高值/标签亲和自动路由到相关岗位/员工；
+    # 显式 want_post / want_ai / ai_id 永远优先；manual_only/审批/健康闸门仍由后续逻辑与 _pick_ai 负责。
+    if (not wp and not str(ai_id or "").strip() and not str(t.get("want_ai") or "").strip()
+            and not str(t.get("ai_id") or "").strip()):
+        try:
+            from . import context_p1
+            _brief = t.get("brief") if isinstance(t.get("brief"), dict) else {}
+            _text = " ".join([str(t.get("title") or ""), str(t.get("requirement") or ""),
+                              str(_brief.get("goal") or "")])
+            affinity_hit = context_p1.affinity_route(uid, _text) or None
+            if affinity_hit and affinity_hit.get("post_id"):
+                wp = str(affinity_hit["post_id"])
+                try:
+                    _exec("update mem.collab_task set want_post=%s, updated_at=now() "
+                          "where user_id=%s and id=%s and want_post=''", (wp, uid, task_id))
+                except Exception:  # noqa: BLE001 - 路由回写失败不阻断派单
+                    log.debug("affinity want_post backfill failed task=%s", task_id)
+        except Exception:  # noqa: BLE001 - 亲和只做加权，异常回退原派单
+            affinity_hit = None
     if wp and not str(ai_id or "").strip():
         prow = _one("select * from mem.post where user_id=%s and id=%s and enabled", (uid, wp))
         if prow:
@@ -838,7 +878,7 @@ def dispatch(task_id: str, capability: str | None = None, ai_id: str | None = No
             where user_id=%s and id=%s""", (ai["id"], nxt, uid, task_id))
     _event("dispatch", from_ai="dispatcher", to_ai=ai["id"], task_id=task_id,
            payload={"capability": cap, "attempt": nxt, "want_model": str(t.get("want_model") or ""),
-                     "forced": bool(chosen)}, user_id=uid)
+                     "forced": bool(chosen), "affinity": affinity_hit}, user_id=uid)
     # 双表对账（t-20261207-1a0c21）：dispatch 成功后 run_log 必须留一行，
     # 否则事件流有 dispatch、执行日志没有，事后无法按 run_log 复盘到「谁派的」。
     meta = _roster_meta(str(ai["id"]), uid)
@@ -1350,11 +1390,22 @@ def _fail_task(t: dict[str, Any], code: str, msg: str,
     return {"ok": False, "state": "escalated"}
 
 
+def _context_extract_after_finish(uid: str, task_id: str) -> None:
+    """上下文归一 P1：任务 done 后自动抽取经验/流程候选（best-effort，失败不影响收口）。"""
+    try:
+        from . import context_p1
+        res = context_p1.extract_task_experience(task_id, uid)
+        if not res.get("ok"):
+            log.debug("context extract skipped task=%s: %s", task_id, res.get("error"))
+    except Exception:  # noqa: BLE001
+        log.debug("context extract after finish skipped task=%s", task_id, exc_info=True)
+
+
 def finish(task_id: str, ok: bool = True, anchor: str = "", msg: str = "",
            ai_id: str = "", user_id: str | None = None, via: str = "",
            done_items: Any = None, undone_items: Any = None,
            acceptance_result: Any = None, run_id: str = "",
-           force: bool = False) -> dict[str, Any]:
+           force: bool = False, model: str = "", vendor: str = "") -> dict[str, Any]:
     """收口任务：ok=True 原子置 done 并写 run_log finish 行（携带验收结构）。
 
     归属校验：任务须处于 claimed/running；若指定 ai_id 必须与任务归属一致。
@@ -1417,16 +1468,19 @@ def finish(task_id: str, ok: bool = True, anchor: str = "", msg: str = "",
                 acc = {"passed": True, "evidence": (anchor or "")[:300]}
             _run_log(task_id, "force_close", ai_id=aid or uid,
                      state_before=cur_state, state_after="done", anchor=anchor,
+                     model=model, vendor=vendor,
                      note=forced_note + (msg or ""),
                      done_items=done_items, undone_items=undone_items,
                      acceptance=acc, run_id=run_id, ended=True, user_id=uid)
             _event("force_close", from_ai=aid or uid, task_id=task_id,
                    payload={"done": True, "state": "done", "reason": (msg or "")[:300],
                             "anchor": (anchor or "")[:300],
+                            "model": (model or "")[:120], "vendor": (vendor or "")[:80],
                             "acceptance_result": acc,
                             "done_items": _coerce_struct(done_items, as_list=True),
                             "undone_items": _coerce_struct(undone_items, as_list=True)},
                    user_id=uid)
+            _context_extract_after_finish(uid, task_id)
             return {"ok": True, "state": "done", "forced": True}
         # force 旁路（缺 claim/progress 但 force=true）：状态闸保留，归属闸放宽
         # （人工代收口人不一定是执行 AI）；普通路径仍要求 ai_id 与任务归属一致。
@@ -1443,24 +1497,28 @@ def finish(task_id: str, ok: bool = True, anchor: str = "", msg: str = "",
         if acc is None:
             acc = {"passed": True, "evidence": (anchor or "")[:300]}
         _run_log(task_id, "finish", ai_id=aid or owner, state_before=cur_state,
-                 state_after="done", anchor=anchor, note=forced_note + (msg or ""),
+                 state_after="done", anchor=anchor, model=model, vendor=vendor,
+                 note=forced_note + (msg or ""),
                  done_items=done_items, undone_items=undone_items,
                  acceptance=acc, run_id=run_id, ended=True, user_id=uid)
         # 事件流写 type=finish（t-20261207-1a0c21）：此前只能写 note+{done:true}，
         # 事件流里查不到「收口」这一动作，写回四件套第 1 项因此对不上账。
         _event("finish", from_ai=aid or t["ai_id"], task_id=task_id,
                payload={"done": True, "state": "done", "anchor": (anchor or "")[:300],
+                        "model": (model or "")[:120], "vendor": (vendor or "")[:80],
                         "acceptance_result": acc,
                         "done_items": _coerce_struct(done_items, as_list=True),
                         "undone_items": _coerce_struct(undone_items, as_list=True)},
                user_id=uid)
+        _context_extract_after_finish(uid, task_id)
         return {"ok": True, "state": "done"}
     return _fail_task(t, "handoff", msg or "执行方报错", uid)
 
 
 def progress(task_id: str, ai_id: str = "", done_items: Any = None,
              undone_items: Any = None, note: str = "",
-             user_id: str | None = None, via: str = "") -> dict[str, Any]:
+             user_id: str | None = None, via: str = "",
+             model: str = "", vendor: str = "") -> dict[str, Any]:
     """过程进度上报（t-20261202-452fa5）：追加 run_log progress 行。
 
     归属校验同 heartbeat：指定 ai_id 必须与任务归属一致。
@@ -1480,12 +1538,14 @@ def progress(task_id: str, ai_id: str = "", done_items: Any = None,
     _exec("update mem.ai_roster set last_seen_at=now() where user_id=%s and id=%s",
           (uid, aid or owner))
     _run_log(task_id, "progress", ai_id=aid or owner, state_before=cur_state,
-             state_after=cur_state, done_items=done_items, undone_items=undone_items,
+             state_after=cur_state, model=model, vendor=vendor,
+             done_items=done_items, undone_items=undone_items,
              note=note, via=via, user_id=uid)
     # 事件流写 type=progress（t-20261207-1a0c21）：此前 progress 只落 run_log 不落事件，
     # 事件流看不到过程交付，双表对不上。
     _event("progress", from_ai=aid or owner, task_id=task_id,
            payload={"note": (note or "")[:300],
+                    "model": (model or "")[:120], "vendor": (vendor or "")[:80],
                     "done_items": _coerce_struct(done_items, as_list=True),
                     "undone_items": _coerce_struct(undone_items, as_list=True)},
            user_id=uid)
@@ -2618,6 +2678,7 @@ def register_collab(mcp) -> None:  # noqa: ANN001
                                      sort=request.query_params.get("sort", "roi"),
                                      quadrant=request.query_params.get("quadrant", ""),
                                      parent_card=request.query_params.get("parent_card", ""),
+                                     goal_id=request.query_params.get("goal_id", ""),
                                      user_id=_uid(request)))
 
     async def collab_task_create(request: Request) -> JSONResponse:
@@ -2629,7 +2690,9 @@ def register_collab(mcp) -> None:  # noqa: ANN001
                 parent_card=str(body.get("parent_card", "")), brief=body.get("brief"),
                 deadline=body.get("deadline"), want_ai=str(body.get("want_ai", "")),
                 want_model=str(body.get("want_model", "")),
-                want_post=str(body.get("want_post", "")), user_id=_uid(request)))
+                want_post=str(body.get("want_post", "")),
+                goal_id=str(body.get("goal_id", "")),
+                user_id=_uid(request)))
         except ValueError as exc:
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 
@@ -2647,7 +2710,9 @@ def register_collab(mcp) -> None:  # noqa: ANN001
         body = await request.json()
         try:
             return JSONResponse(claim(str(body.get("id", "")), str(body.get("ai_id", "")),
-                                       _uid(request), force=bool(body.get("force", False))))
+                                       _uid(request), force=bool(body.get("force", False)),
+                                       model=str(body.get("model", "")),
+                                       vendor=str(body.get("vendor", ""))))
         except ValueError as exc:
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 
@@ -2671,7 +2736,9 @@ def register_collab(mcp) -> None:  # noqa: ANN001
             return JSONResponse(finish(str(body.get("id", "")), bool(body.get("ok", True)),
                                        str(body.get("anchor", "")), str(body.get("msg", "")),
                                        str(body.get("ai_id", "")), _uid(request),
-                                       force=bool(body.get("force", False))))
+                                       force=bool(body.get("force", False)),
+                                       model=str(body.get("model", "")),
+                                       vendor=str(body.get("vendor", ""))))
         except ValueError as exc:
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
 
