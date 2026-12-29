@@ -1,8 +1,8 @@
 """连夜自动执行器：每 10 分钟一跳，把「思路 → 决策/待办/计划」的循环跑满整夜。
 
-设计口径（2026-12-01 用户指令）：
+设计口径（2026-12-01 用户指令；2026-12-29 AI 待办下线，③ 改接任务卡）：
 - 每跳顺序：① 体检（红线自检，不通立刻停并记事故）→ ② 接盘已拍板的请示 →
-  ③ 跑一条 AI 待办 → ④ 每 3 跳拆一条未拆的思路 → ⑤ 每日一次聊天原文冷热分层归档 →
+  ③ 跑一条待认领任务卡 → ④ 每 3 跳拆一条未拆的思路 → ⑤ 每日一次聊天原文冷热分层归档 →
   ⑥ 凌晨无活时做复盘。
 - 单槽串行：模型一次只喂一个任务，绝不并发；每任务 15 分钟硬超时。
 - 红线：绝不重启/改线上容器与模型；改动只落本地 dev/副本仓库，Pi 自带 AGENTS.md 红线。
@@ -30,7 +30,10 @@ ROOT = APP_DIR.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app import approval, asks, service, todo_store  # noqa: E402
+import psycopg  # noqa: E402
+
+from app import approval, asks, service  # noqa: E402
+from app.config import MEM_DSN  # noqa: E402
 from app.work_window import window_of  # noqa: E402
 
 TZ = timezone(timedelta(hours=8))
@@ -187,33 +190,75 @@ def ack_backlog() -> int:
     return n
 
 
-# ── ③ AI 待办队列 ────────────────────────────────────────────────
-def pick_todo() -> dict | None:
-    res = todo_store.todo_query(USER, status="pending", owner="ai", limit=100)
-    items = res.get("todos") or []
-    return items[0] if items else None
+# ── ③ AI 任务卡队列（2026-12-29：AI 待办下线，改接 collab_task）────────────
+def _task_conn():
+    return psycopg.connect(MEM_DSN, connect_timeout=8)
 
 
-def run_todo(todo: dict) -> None:
-    tid = str(todo.get("id"))
-    title = (todo.get("title") or "").strip()
-    detail = (todo.get("detail") or todo.get("note") or "").strip()
-    todo_store.todo_update(USER, tid, status="doing")
+def pick_task() -> dict | None:
+    """取一张未指派给特定 AI 的 pending 任务卡（按 ROI 降序）。"""
+    with _task_conn() as c:
+        with c.cursor() as cur:
+            cur.execute(
+                """select id, title, coalesce(requirement, '') as requirement,
+                          coalesce(brief::text, '') as brief
+                   from mem.collab_task
+                   where state = 'pending' and user_id = %s
+                     and coalesce(want_ai, '') = ''
+                   order by roi_score desc nulls last, created_at asc limit 1""",
+                (USER,),
+            )
+            row = cur.fetchone()
+    if not row:
+        return None
+    return {"id": row[0], "title": row[1], "detail": row[2] or row[3]}
+
+
+def run_task(task: dict) -> None:
+    tid = str(task.get("id"))
+    title = (task.get("title") or "").strip()
+    detail = (task.get("detail") or "").strip()
+    # 原子认领，避免与在线 AI 抢同一张卡
+    with _task_conn() as c:
+        with c.cursor() as cur:
+            cur.execute(
+                """update mem.collab_task
+                      set state = 'dispatched', ai_id = 'nightly-runner', claimed_at = now()
+                    where id = %s and state = 'pending' returning id""",
+                (tid,),
+            )
+            claimed = cur.fetchone()
+        c.commit()
+    if not claimed:
+        return
     prompt = (
-        f"你是连夜作业执行者，现在只做这一条待办：「{title}」。"
+        f"你是连夜作业执行者，现在只做这一张任务卡：「{title}」。"
         f"补充说明：{detail[:200] or '无'}。\n"
         f"{REDLINE}\n"
         "严格遵守：改动只落本地 dev/副本容器与本仓库；涉及线上只做书面执行清单；"
         "不动模型引擎、不动 Pi 配置、不改红线文档与 AGENTS.md；不做 git push。\n"
-        "做完（或到 25 分钟）后：用 mcp__zhishu__todo_update 把这条待办标 done，"
-        "note 写清产出（文件路径/测试名/数字）；做不动就标 done 并在 note 写明卡点。"
-        "最后输出不超过 300 字摘要。"
+        "做完（或到 25 分钟）后输出不超过 300 字摘要（写清产出路径/测试名/数字或卡点），"
+        "runner 会自动把任务卡收口为 done。"
     )
-    r = run_pi(prompt, f"待办 #{tid}「{title[:24]}」")
-    if not r["ok"]:
-        todo_store.todo_update(
-            USER, tid, status="pending",
-            detail=(detail + f" ｜ 夜间执行失败（{r['dur']}s）重派").strip(" ｜"))
+    r = run_pi(prompt, f"任务卡 #{tid}「{title[:24]}」")
+    with _task_conn() as c:
+        with c.cursor() as cur:
+            if r["ok"]:
+                cur.execute(
+                    """update mem.collab_task
+                          set state = 'done', finished_at = now()
+                        where id = %s and ai_id = 'nightly-runner'""",
+                    (tid,),
+                )
+            else:
+                cur.execute(
+                    """update mem.collab_task
+                          set state = 'pending', ai_id = null, claimed_at = null,
+                              fail_msg = %s
+                        where id = %s and ai_id = 'nightly-runner'""",
+                    (f"夜间执行失败（{r['dur']}s）重派", tid),
+                )
+        c.commit()
 
 
 # ── ④ 思路拆解（每 3 跳一条）────────────────────────────────────
@@ -235,8 +280,8 @@ def pick_idea(st: dict) -> dict | None:
 def breakdown_idea(idea: dict, st: dict) -> None:
     prompt = (
         f"把思路「{idea.get('title','')}」（{(idea.get('body') or '')[:200]}）拆成 3~5 个可执行小步骤："
-        "调用 mcp__zhishu__idea_breakdown（参数 idea_id、steps 字符串数组）把步骤记进系统，"
-        "再调用 mcp__zhishu__idea_to_todos 转成待办。\n"
+        "调用 mcp__zhishu__idea_breakdown（参数 idea_id、steps 字符串数组）把步骤记进系统；"
+        "AI 待办已下线，不再转待办，需要执行时另建 collab_task 任务卡。\n"
         "如果这条思路里有需要用户拍板的问题（选 A 还是 B、要不要做、谁定规矩这类），"
         "用 mcp__zhishu__ask 提一张五段式问卡：标题不超过 20 字、大白话、不夹英文缩写；"
         "每个选项都要写 label/desc/pros/cons 四项，推荐放末尾；"
@@ -247,7 +292,7 @@ def breakdown_idea(idea: dict, st: dict) -> None:
     st.setdefault("broken_ideas", []).append(idea["id"])
 
 
-# ── ⑤ 凌晨复盘（无待办时轮换）────────────────────────────────────
+# ── ⑤ 凌晨复盘（无任务卡时轮换）──────────────────────────────────
 REVIEWS = [
     ("复盘昨日会话",
      "用 mcp__zhishu__search / conv_search 回看昨天（2026-11-30）的会话与决策，"
@@ -279,9 +324,13 @@ def morning_summary() -> None:
     today = datetime.now(TZ).strftime("%m-%d")
     mine = [l for l in lines if l.startswith(f"- {today}")]
     st = load_state()
-    res = todo_store.todo_query(USER, status="done", owner="ai", limit=200)
-    done_today = [t for t in res.get("todos") or []
-                  if str(t.get("updated_at") or t.get("created_at") or "").startswith(today)]
+    with _task_conn() as c:
+        with c.cursor() as cur:
+            cur.execute(
+                """select count(*) from mem.collab_task
+                    where ai_id = 'nightly-runner' and finished_at::date = current_date"""
+            )
+            done_today = cur.fetchone()[0]
     pend = asks.pending_asks(ASK_USER, limit=30)
     try:
         dsum = approval.deferred_summary(ASK_USER, limit=20)
@@ -295,7 +344,7 @@ def morning_summary() -> None:
             f"# 连夜作业早报 {today}",
             "",
             f"- 夜间记录条数：{len(mine)}",
-            f"- AI 完成待办：{len(done_today)}",
+            f"- AI 完成任务卡：{done_today}",
             f"- 待拍板问卡：{len(pend)} 张（时段内推送）",
             f"- 昨晚顺延：{len(dsum)} 张（早间回置 {len(restored.get('restored') or [])} 张待拍板）",
             "",
@@ -459,10 +508,10 @@ def tick() -> None:
     if row and budget_left():
         execute_ask(row)
 
-    # ③ AI 待办
-    todo = pick_todo() if budget_left() else None
-    if todo:
-        run_todo(todo)
+    # ③ AI 任务卡
+    task = pick_task() if budget_left() else None
+    if task:
+        run_task(task)
 
     # ③.5 记忆消化（每小时最多一跳）：
     #   mode=event/fallback → 走 A2 事件管线（agent_job_runner）；

@@ -112,8 +112,7 @@ def overview(_: Request) -> JSONResponse:
           (select count(*) from mem.quiz_bank) as quiz,
           (select {_TS.format(col='max(created_at)')} from mem.conv_message_all) as last_msg,
           (select {_TS.format(col='max(created_at)')} from mem.gate_log) as last_gate,
-          (select count(*) from mem.idea) as ideas,
-          (select count(*) from mem.todo) as todos
+          (select count(*) from mem.idea) as ideas
         """,
         ("dsh:%",),
     ) or {}

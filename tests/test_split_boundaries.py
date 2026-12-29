@@ -30,7 +30,7 @@ BASELINE_WORK_CORE_VIOLATIONS: dict[tuple[str, str], str] = {
     ("app.maintenance", "app.sessions"):
         "maintenance.py:91 惰性 import sessions（会话归类）",
     ("app.nightly_runner", "app.service"):
-        "nightly_runner.py:33 顶层 from app import asks, service, todo_store（service 属 core）",
+        "nightly_runner.py:33 顶层 from app import asks, service（service 属 core）",
     ("app.pipeline_api", "app.vector_queue"):
         "pipeline_api.py:32 顶层 import vector_queue（向量文件队列）",
     ("app.task_board", "app.service"):

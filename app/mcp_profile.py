@@ -1,9 +1,9 @@
 """MCP 工具分层与 profile 开关（t-20261211-c005，2026-12-11）。
 
-三层分类（112 个工具全覆盖，分类真源就是本文件的三个集合）：
+三层分类（108 个工具全覆盖，分类真源就是本文件的三个集合）：
   core     日常闭环默认暴露：开工 gate → 检索 search → 读文档 doc_get → 写回
-           remember → idea/todo/collab 写回面，加 help/whoami/stats/capabilities
-           基础自检，共 18 个（≤20 上限）
+           remember → idea/collab 写回面，加 help/whoami/stats/capabilities
+           基础自检，共 16 个（≤20 上限）
   optional 高级按需：skill 库 / 请示台账 / 归档 / 流程 / 岗位 / 交接包 / 测试报告 /
            账本 / 时间账本 / 会话原文 / 多源调研 / 记忆维护 / 关系边 / 规则面 /
            权益面 / 工作模式 / collab 高级写面——都是正经 AI 可用工具，但日常
@@ -14,7 +14,7 @@
 开关：环境变量 MEM_MCP_PROFILE=core|full，默认 core；无效值回退 full 并打 warning。
 实现：fastmcp Visibility transform（在 app/mcp_server.py 末尾调用 apply_profile）——
 不改工具注册、不改签名，core 下 tools/list 与 call_tool 都看不到被隐藏的工具；
-  full=全量 112，行为与改造前完全一致（不改语义、保留全量兼容）。
+  full=全量 108，行为与改造前完全一致（不改语义、保留全量兼容）。
 """
 from __future__ import annotations
 
@@ -38,8 +38,6 @@ CORE_TOOLS: frozenset[str] = frozenset({
     "capabilities",        # 服务能力清单（工具/检索链路/身份口径）
     "idea_add",            # 记一条 idea（思路沉淀闭环）
     "idea_list",           # 列 idea
-    "todo_add",            # 加待办
-    "todo_list",           # 列待办
     "collab_task_list",    # 列协作任务（开工先看有没有派给我的活）
     "collab_task_get",     # 单卡详情（brief 交底包 + 岗位画像 + run_log）
     "collab_task_claim",   # 认领任务（原子防重 + 依赖前置校验）
@@ -81,9 +79,6 @@ OPTIONAL_TOOLS: frozenset[str] = frozenset({
     "task_context",
     # idea 高级面
     "idea_breakdown", "idea_decide", "idea_update", "idea_steps",
-    "idea_to_todos",
-    # todo 高级面
-    "todo_update",
     # 账本 / 权益面 / 会话原文
     "ledger_add", "ledger_list", "ledger_summary",
     "related", "me_entitlements", "check_access", "consume",

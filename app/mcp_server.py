@@ -1202,43 +1202,8 @@ def idea_steps(idea_id: str) -> dict[str, Any]:
 
 
 @mcp.tool
-def idea_to_todos(idea_id: str) -> dict[str, Any]:
-    """Turn pending idea steps into todos."""
-    try:
-        return service.idea_to_todos(_need_user()["id"], idea_id)
-    except Exception as e:
-        return {"ok": False, "error": str(e)}
-
-
-@mcp.tool
-def todo_add(title: str, detail: str = "", due_at: str = "", priority: int = 2, project: str = "", source: str = "", owner: str = "human") -> dict[str, Any]:
-    """Add a todo. due_at is ISO time, e.g. 2026-11-14T09:00:00+08:00.
-
-    owner: human=用户本人（默认），agent=某个 bot 名。扫描器入池用 agent。
-    """
-    try:
-        return service.todo_add(_need_user()["id"], title, detail, due_at, priority, project, source, owner)
-    except Exception as e:
-        return {"ok": False, "error": str(e)}
-
-
-@mcp.tool
-def todo_list(status: str = "", limit: int = 50) -> dict[str, Any]:
-    """List todos, optionally by status (pending/doing/done/canceled)."""
-    try:
-        return service.todo_list(_need_user()["id"], status, limit)
-    except Exception as e:
-        return {"error": str(e), "todos": []}
-
-
-@mcp.tool
-def todo_update(todo_id: str, status: str = "", title: str = "", detail: str = "",
-                due_at: str = "", priority: int | None = None, project: str = "") -> dict[str, Any]:
-    """Update a todo: status/title/detail/due_at/priority/project."""
-    try:
-        return service.todo_update(_need_user()["id"], todo_id, status, title, detail, due_at, priority, project)
-    except Exception as e:
-        return {"ok": False, "error": str(e)}
+# 2026-12-29：AI 待办工具链下线，统一走 collab_task_* 任务卡（账号主裁定）。
+# 原 todo_add / todo_list / todo_update / idea_to_todos 已移除，不再读写 growth.time_entry。
 
 
 @mcp.tool
@@ -2651,39 +2616,7 @@ async def http_issue_report(request: Request) -> JSONResponse:
         return _fail(exc)
 
 
-@mcp.custom_route("/todo/query", methods=["POST"])
-async def http_todo_query(request: Request) -> JSONResponse:
-    """待办只读查询（方案 C：POST + body）。给工作台与外部脚本共用，没有写能力。
-
-    body: {"status":"pending","owner":"ai","priority":1,"project":"zhishu","limit":100}
-    → {"ok":true,"count":N,"todos":[{id,title,status,priority,due_at,project,detail,owner,created_at}],
-       "by_priority":{"p0":..,"p1":..,"p2":..}}
-    数据来自 growth.time_entry（kind='task'），与 MCP todo_add/list 同一张表。
-    """
-    user = _user_of(request)
-    if not user:
-        return JSONResponse({"ok": False, "error": "invalid or missing api key"}, status_code=401)
-    body: dict[str, Any] = {}
-    try:
-        raw = await request.body()
-        if raw:
-            body = await request.json()
-    except Exception:
-        body = {}
-    pr = body.get("priority")
-    try:
-        pr = int(pr) if pr not in (None, "") else None
-    except Exception:
-        pr = None
-    try:
-        res = await asyncio.to_thread(
-            service.todo_query, user["id"],
-            str(body.get("status") or ""), str(body.get("owner") or ""), pr,
-            str(body.get("project") or ""), int(body.get("limit") or 100),
-        )
-        return JSONResponse({"ok": True, **res})
-    except Exception as exc:
-        return _fail(exc)
+# 2026-12-29：POST /todo/query 随 AI 待办下线移除；工作台待办区块一并移除。
 
 
 @mcp.custom_route("/workbench", methods=["GET"])
@@ -2694,10 +2627,9 @@ async def http_workbench(request: Request) -> JSONResponse:
         data = await asyncio.to_thread(_issues.workbench)
         report = await asyncio.to_thread(_issues.degrade_report)
         issues = await asyncio.to_thread(_issues.list_issues, "active", "", "", 20)
-        todos = await asyncio.to_thread(service.todo_query, "owner", "", "", None, "", 50)
         if (request.query_params.get("format") or "") == "json":
             return JSONResponse({"ok": True, "workbench": data,
-                                 "report": report, "issues": issues, "todos": todos})
+                                 "report": report, "issues": issues})
     except Exception as exc:
         return _fail(exc)
 
@@ -2708,16 +2640,6 @@ async def http_workbench(request: Request) -> JSONResponse:
         f"<td>{i.get('status')}</td><td>{(i.get('updated_at') or '')[:19]}</td></tr>"
         for i in issues["items"]
     ) or "<tr><td colspan=4 class=muted>还没有事项</td></tr>"
-
-    # 待办区块（2026-11-18 定：工作台必须看得到 todo，读 growth.time_entry，只读）
-    t = todos or {"todos": [], "by_priority": {}}
-    tp = t.get("by_priority") or {}
-    trows = "".join(
-        f"<tr><td>{x['id']}</td><td>{x['title']}</td><td>{x.get('project') or '-'}</td>"
-        f"<td>{x.get('owner') or '-'}</td><td>{x.get('status')}</td>"
-        f"<td>{(x.get('due_at') or '')[:10] or '-'}</td></tr>"
-        for x in t["todos"]
-    ) or "<tr><td colspan=6 class=muted>还没有待办</td></tr>"
 
     html = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <title>智枢工作台</title>
@@ -2748,9 +2670,6 @@ th{{color:var(--ink2);font-weight:500}}.muted{{color:var(--ink2)}}ul{{margin:6px
     <div class="sub">待审 {m['pending']} · 归档事项 {m['archived_issues']} · 退化命中 {sum(m['degrade'].values())}</div>
     <a href="/issues/report">下钻：退化报告 →</a></div>
 </div>
-<section><div class="panel"><strong>待办（来自 growth.time_entry，只读）</strong>
-<div class="sub">共 {t.get('count', 0)} 条 · 高优先 {tp.get('p0', 0)} · 中 {tp.get('p1', 0)} · 低 {tp.get('p2', 0)} · 查询端点 POST /todo/query</div>
-<table><thead><tr><th>#</th><th>标题</th><th>项目</th><th>owner</th><th>状态</th><th>到期</th></tr></thead><tbody>{trows}</tbody></table></div></section>
 <section><div class="panel"><strong>最近 active 事项</strong>
 <table><thead><tr><th>事项</th><th>项目</th><th>状态</th><th>更新</th></tr></thead><tbody>{rows}</tbody></table></div></section>
 <section><div class="panel"><strong>维护提示</strong><ul>{tips}</ul></div></section>
@@ -2760,7 +2679,7 @@ th{{color:var(--ink2);font-weight:500}}.muted{{color:var(--ink2)}}ul{{margin:6px
 
 
 # ── 工具分层 profile 开关（t-20261211-c005）────────────────────────────────
-# MEM_MCP_PROFILE=core（默认）只暴露核心工具（tools/list ≤20）；full=全量 107。
+# MEM_MCP_PROFILE=core（默认）只暴露核心工具（tools/list ≤20）；full=全量 108。
 # 实现走 fastmcp Visibility transform：不改注册、不改签名，core 下被隐藏的
 # 工具在 tools/list 与 call_tool 两侧都不可见；full 与改造前完全一致。
 # 必须放在所有 register_* 与 @mcp.tool 之后（上面已全部注册完）。

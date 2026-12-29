@@ -2,9 +2,9 @@
 
 断言：
   1. core profile：tools/list 只返回 core 集合（≤20），必含 gate/search/doc_get/remember
-  2. full profile：tools/list = 全量 112（107 快照 + 2026-12-23 新增 5 个运维/回写工具）
+  2. full profile：tools/list = 全量 108（112 快照 - 2026-12-29 下线的 4 个 todo 工具）
   3. 未知值回退 full 并打 warning
-  4. 三层分类覆盖全部 112 个工具：两两不交、并集=快照（无遗漏）
+  4. 三层分类覆盖全部 108 个工具：两两不交、并集=快照（无遗漏）
   5. core 下被隐藏的工具 call_tool 直接 NotFoundError（不可见=不可调）
 
 不连 PG：profile 过滤发生在 fastmcp 注册层，tools/list 不触库。
@@ -24,8 +24,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import mcp_profile  # noqa: E402
 
-# 2026-12-11 从 http://mem.k3s.lan/mcp tools/list 实测抓到的全量 107 个工具名。
-LIVE_TOOLS_112: frozenset[str] = frozenset({
+# 2026-12-11 实测 112 个，2026-12-29 下线 todo_add/todo_list/todo_update/idea_to_todos 后 108 个。
+LIVE_TOOLS_108: frozenset[str] = frozenset({
     "search", "mem_doc_list", "rel_link", "rel_update", "rel_unlink", "rel_list",
     "remember", "stats", "whoami", "help", "capabilities", "doc_get", "review",
     "rule_set", "rule_list", "skill_recall", "skill_list", "skill_get", "skill_save",
@@ -41,8 +41,8 @@ LIVE_TOOLS_112: frozenset[str] = frozenset({
     "collab_task_finish", "collab_task_review_reject", "run_log_list",
     "collab_task_progress", "collab_task_register", "collab_task_update",
     "collab_tasks_detail", "collab_task_get", "task_context", "idea_add", "idea_list",
-    "idea_breakdown", "idea_decide", "idea_update", "idea_steps", "idea_to_todos",
-    "todo_add", "todo_list", "todo_update", "ledger_add", "ledger_list",
+    "idea_breakdown", "idea_decide", "idea_update", "idea_steps",
+    "ledger_add", "ledger_list",
     "ledger_summary", "related", "me_entitlements", "check_access", "consume",
     "conv_list", "conv_search", "conv_get", "ingest_event", "gate", "growth_log",
     "growth_add", "growth_day", "growth_parse", "growth_block_add", "pending",
@@ -69,7 +69,7 @@ def _reload(monkeypatch, profile: str | None):
     return importlib.reload(ms)
 
 
-# ── 分类本身：三层覆盖 112、两两不交、core ≤20 且必含四件套 ─────────────────
+# ── 分类本身：三层覆盖 108、两两不交、core ≤20 且必含四件套 ─────────────────
 
 
 def test_classification_covers_all_tools():
@@ -78,8 +78,8 @@ def test_classification_covers_all_tools():
                                 mcp_profile.INTERNAL_TOOLS)
     assert core.isdisjoint(optional) and core.isdisjoint(internal)
     assert optional.isdisjoint(internal)
-    assert core | optional | internal == LIVE_TOOLS_112, "有工具没被归类（无遗漏）"
-    assert len(LIVE_TOOLS_112) == 112
+    assert core | optional | internal == LIVE_TOOLS_108, "有工具没被归类（无遗漏）"
+    assert len(LIVE_TOOLS_108) == 108
 
 
 def test_core_size_and_must_have():
@@ -90,7 +90,7 @@ def test_core_size_and_must_have():
 
 
 def test_hidden_set_matches_classification():
-    assert mcp_profile.hidden_for("core") == LIVE_TOOLS_112 - mcp_profile.CORE_TOOLS
+    assert mcp_profile.hidden_for("core") == LIVE_TOOLS_108 - mcp_profile.CORE_TOOLS
     assert mcp_profile.hidden_for("full") == set()
 
 
@@ -119,10 +119,10 @@ def test_resolve_profile_invalid_falls_back_with_warning(caplog):
 # ── 端到端：tools/list 在各 profile 下的实际返回 ───────────────────────────
 
 
-def test_full_profile_lists_all_112(monkeypatch):
+def test_full_profile_lists_all_108(monkeypatch):
     ms = _reload(monkeypatch, "full")
     assert ms.MCP_PROFILE == "full"
-    assert _listed(ms.mcp) == LIVE_TOOLS_112
+    assert _listed(ms.mcp) == LIVE_TOOLS_108
 
 
 def test_core_profile_lists_only_core(monkeypatch):
@@ -139,7 +139,7 @@ def test_invalid_profile_falls_back_to_full_e2e(monkeypatch, caplog):
     with caplog.at_level(logging.WARNING, logger="zhishu-memory.mcp_profile"):
         ms = _reload(monkeypatch, "banana")
     assert ms.MCP_PROFILE == "full"
-    assert _listed(ms.mcp) == LIVE_TOOLS_112
+    assert _listed(ms.mcp) == LIVE_TOOLS_108
     assert any("回退 full" in r.getMessage() for r in caplog.records)
 
 

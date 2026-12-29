@@ -2554,20 +2554,10 @@ _HELP_GUIDE: dict[str, Any] = {
             "example": 'idea_update(idea_id="xxx", status="done")',
             "notes": "写操作；status 用库里已有值，不乱造状态。",
         },
-        "todo_list": {
-            "when": "开工先查挂着的待办：有匹配就沿用，不新开重复条目。status 过滤 pending/doing/done。",
-            "example": 'todo_list(status="pending", limit=100)',
-            "notes": "只读；owner 区分 ai/human。",
-        },
-        "todo_update": {
-            "when": "收尾把待办状态写回：做完标 done、拆出步骤标 doing，不攒到归档。",
-            "example": 'todo_update(todo_id="33", status="done")',
-            "notes": "写操作；title/detail/due_at/priority/project 只传要改的字段。",
-        },
     },
     "order": ["规则层（gate 无条件注入）", "search → conversation_hits",
               "conv_search (定位)", "conv_get (compact → 局部)",
-              "思路与待办（idea_list/todo_list 查在挂的 → 沿用不新开 → 收尾 idea_update/todo_update 写回）",
+              "思路（idea_list → idea_update）",
               "协作任务（collab_task_list → claim → heartbeat → finish）",
               "归档（archive_status → archive_move → archive_log）",
               "请示（ask_list → ask_detail → ask_answer）"],
@@ -2606,9 +2596,7 @@ def help_text(topic: str = "") -> dict[str, Any]:
                 "work_mode_get", "work_mode_set"],
         "work_mode": ["work_mode_get", "work_mode_set", "ask_pending", "ask_register"],
         "mode": ["work_mode_get", "work_mode_set"],
-        "state": ["idea_list", "idea_update", "todo_list", "todo_update"],
         "idea": ["idea_list", "idea_update"],
-        "todo": ["todo_list", "todo_update"],
     }
     names = aliases.get(key)
     if not names:
@@ -3122,56 +3110,8 @@ def idea_steps(user_id: str, idea_id: str) -> dict:
     ]}
 
 
-def idea_to_todos(user_id: str, idea_id: str) -> dict:
-    """思路步骤转待办：**统一写 growth.time_entry（经 todo_store）**，不再写 mem.todo。
-
-    2026-11-18 定：mem.todo 是遗留表，第三个"待办"会造成数据分裂——
-    MCP todo 工具早就改到 growth.time_entry 了，这里单独写 mem.todo 等于再开一个源。
-    """
-    with _conn(MEM_DSN) as c:
-        with c.cursor() as cur:
-            cur.execute(
-                """select id,title from mem.idea_step
-                   where idea_id=%s and user_id=%s and status='pending' order by seq""",
-                (idea_id, user_id),
-            )
-            rows = cur.fetchall()
-    created = []
-    for step_id, title in rows:
-        res = _todo_store.todo_add(
-            user_id,
-            title=title,
-            detail="来自思路 " + str(idea_id) + " 的步骤 " + str(step_id),
-            priority=2,
-            source="idea:" + str(idea_id) + ":" + str(step_id),
-            owner="ai",
-        )
-        created.append(res.get("id"))
-    return {"ok": True, "created": len(created), "todo_ids": created}
-
-
-from . import todo_store as _todo_store
-
-
-def todo_add(user_id: str, title: str, detail: str = "", due_at: str = "",
-             priority: int = 2, project: str = "", source: str = "",
-             owner: str = "human") -> dict:
-    return _todo_store.todo_add(user_id, title, detail, due_at, priority, project, source, owner)
-
-
-def todo_list(user_id: str, status: str = "", limit: int = 50) -> dict:
-    return _todo_store.todo_list(user_id, status, limit)
-
-
-def todo_query(user_id: str, status: str = "", owner: str = "", priority: int | None = None,
-               project: str = "", limit: int = 100) -> dict:
-    return _todo_store.todo_query(user_id, status, owner, priority, project, limit)
-
-
-def todo_update(user_id: str, todo_id: str, status: str = "", title: str = "",
-                detail: str = "", due_at: str = "", priority: int | None = None,
-                project: str = "") -> dict:
-    return _todo_store.todo_update(user_id, todo_id, status, title, detail, due_at, priority, project)
+# 2026-12-29：AI 待办下线，统一走 collab_task_* 任务卡；
+# 原 idea_to_todos / todo_add / todo_list / todo_query / todo_update 已移除。
 
 
 def ledger_add(user_id: str, amount: float, note: str = "", category: str = "",
