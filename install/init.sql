@@ -1,6 +1,6 @@
 -- zhishu-memory 初始化：整库结构 + 公开预设种子（单文件自足）
 
--- 由 tools/build_init_sql.py 生成于 2026-12-30 03:01 UTC（+ tools/sync_init_sql.py 增量补齐 1 个迁移）
+-- 由 tools/build_init_sql.py 生成于 2026-12-30 05:34 UTC（+ tools/sync_init_sql.py 增量补齐 3 个迁移）
 
 -- 用法: psql -d mem -f install/init.sql
 
@@ -99,7 +99,10 @@ create extension if not exists pg_trgm;
 --   2026-12-26-owner-grant.sql
 --   2026-12-27-task-work-log.sql
 --   2026-12-29-llm-model-concurrency.sql
---   2026-12-30-search-doc-index.sql
+--   2026-12-30-a-search-doc-index.sql
+--   2026-12-30-b-sd-terms-rewrite.sql
+--   2026-12-30-c-conv-search-index.sql
+--   2026-12-30-d-conv-search-check.sql
 --   forgot-password-ddl.sql
 -- ── migrations/2026-11-29-baseline-all.sql（整库权威结构基线）──
 -- 2026-11-29 基线迁移：整库权威结构（含历史上 ad-hoc 建的 mem.doc/mem.conv/cms/growth 等全部表）。
@@ -9498,7 +9501,7 @@ comment on column mem.llm_model.concurrency is '同一模型最大并发（1=串
 -- 存量模型统一按 1 串行起步（后续如需放开可按模型单独 update）
 update mem.llm_model set concurrency = 1 where concurrency is null or concurrency < 1;
 
--- ── migrations/2026-12-30-search-doc-index.sql ──
+-- ── migrations/2026-12-30-a-search-doc-index.sql ──
 -- 2026-12-30 搜索倒排层（mem.search_doc）建表 + 分词 + 同步触发器
 --
 -- 背景（2026-12-30 治理 P1 缺口）：
@@ -9698,6 +9701,496 @@ create unique index if not exists entity_registry_entity_key_key
 
 comment on table mem.entity_registry is
   '实体注册表：全库实体清单与唯一真源标记。init.sql 覆盖度比对补录（2026-12-30）。';
+
+-- ── migrations/2026-12-30-b-sd-terms-rewrite.sql ──
+-- =====================================================================
+-- 2026-12-30  sd_terms 重写：确定性 + 标题优先 + 预算扩容（512 → 1024）
+-- =====================================================================
+-- 背景（全部为线上 mem-ha CNPG 主库实测，非推断）：
+--
+--   ① 旧 mem.sd_terms() 内部 array_agg 无 ORDER BY。PostgreSQL 不保证
+--      array_agg 的聚合顺序，于是同一份输入每次算出的 terms 顺序不同；
+--      末尾再 [1:512] 截断，于是**每次写入/重刷丢掉的词都不一样**。
+--      实测：同一篇文档，库里现存 terms 与现算 sd_terms() 集合不同
+--      （前者保留 content_hash/simhash/jaccard，后者丢失，反之亦然）。
+--      993/10645 条文档触到 512 上限；查询侧每词最多 12 个 term
+--      （app/service.py _gram_terms 的 _GRAM_LIMIT），一个查询词被随机
+--      挤出 terms，该文档就彻底搜不到。
+--
+--   ② 旧函数的标题/正文混在一个字符串里分词，无法区分词来自标题还是正文。
+--      触顶文档标题 gram 保留率仅 88.3%（完整保留 224/300 篇抽样）。
+--
+--   ③ 长文档真实 token 量远超 512：抽样 40 篇长文，
+--      sd_terms_full 平均 2819 个 token、p50 1529、p90 3311、最大 20656。
+--      512 上限只覆盖长文 p50 的 33% → 大量可召回信息被丢弃。
+--
+-- 本次改动：
+--   ① 标题与正文**分路**分词，pri=0(标题) 优先于 pri=1(正文)；
+--      正文里已被标题覆盖的 gram/word 剔除，避免重复占位。
+--   ② 所有聚合加 ORDER BY → 同样输入必得同样 terms（幂等、可校验、可回滚）。
+--   ③ 预算扩容：总上限 512 → 1024；words 上限 128 → 256；
+--      grams 预算 = 1024 - min(words,256) ≥ 768（≥ 旧版实际 475）。
+--   ④ 触发器与全量回填的 [1:512] 一并改为函数内部封顶（函数已限 1024）。
+--
+-- A/B 实测结论（120~300 篇触顶文档抽样，旧函数 vs 新函数）：
+--   · 标题 gram 保留率     88.3%  → 99.9%（完整保留 224 → 297 篇）
+--   · 中文 gram 召回命中   2665   → 2717（不降，净 +2%）
+--   · 英文词召回命中       18/18 个探针全部正向（+7 ~ +23，无退步）
+--     例：done 4→27、pending 6→29、roi 6→28、api 19→39、qwen4 11→23
+--   · 确定性               连算 3 次完全一致（旧函数 0/50 一致）
+--   · 长度                 平均 512 → 772
+--   · 代价                 GIN 索引约 77MB → 约 100MB（+30%）
+--
+-- 影响面：
+--   - 查询侧 GIN 检索用 terms && matched::text[] + cardinality(intersect)，
+--     **不依赖数组顺序**，重排不影响召回口径。
+--   - 未触顶文档集合不变，仅顺序变（GIN 无序，无影响）。
+--   - mem.sd_terms() 签名与返回类型不变；search_doc.terms 仍为 text[]。
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+-- ① 新版分词函数
+-- ---------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION mem.sd_terms(p_title text, p_body text)
+ RETURNS text[]
+ LANGUAGE sql
+AS $function$
+    WITH src AS (
+        SELECT coalesce(p_title, '') AS title,
+               coalesce(p_body,  '') AS body
+    ),
+    title_grams AS (
+        SELECT DISTINCT g FROM (
+            SELECT run AS g
+            FROM src, unnest(regexp_split_to_array(src.title, '[^一-鿿]+')) AS run
+            WHERE run <> '' AND length(run) = 1
+            UNION
+            SELECT substr(run, s, 2) AS g
+            FROM src, unnest(regexp_split_to_array(src.title, '[^一-鿿]+')) AS run,
+                 generate_series(1, length(run) - 1) AS s
+            WHERE run <> ''
+              AND substr(run, s, 2) <> ALL(ARRAY[
+                '这个','那个','我们','你们','他们','什么','怎么','为什','是不','不是',
+                '可以','需要','应该','一个','一下','现在','然后','因为','所以','但是',
+                '如果','或者','以及','这样','那样','就是','还是','已经','没有','多少',
+                '时候','如何','哪些','是否','有没','有什'])
+        ) x
+    ),
+    body_grams AS (
+        SELECT DISTINCT g FROM (
+            SELECT run AS g
+            FROM src, unnest(regexp_split_to_array(src.body, '[^一-鿿]+')) AS run
+            WHERE run <> '' AND length(run) = 1
+            UNION
+            SELECT substr(run, s, 2) AS g
+            FROM src, unnest(regexp_split_to_array(src.body, '[^一-鿿]+')) AS run,
+                 generate_series(1, length(run) - 1) AS s
+            WHERE run <> ''
+              AND substr(run, s, 2) <> ALL(ARRAY[
+                '这个','那个','我们','你们','他们','什么','怎么','为什','是不','不是',
+                '可以','需要','应该','一个','一下','现在','然后','因为','所以','但是',
+                '如果','或者','以及','这样','那样','就是','还是','已经','没有','多少',
+                '时候','如何','哪些','是否','有没','有什'])
+        ) x
+    ),
+    grams AS (
+        SELECT g, 0 AS pri FROM title_grams
+        UNION ALL
+        SELECT g, 1 AS pri FROM body_grams b
+        WHERE NOT EXISTS (SELECT 1 FROM title_grams t WHERE t.g = b.g)
+    ),
+    title_words AS (
+        SELECT DISTINCT lower(w) AS w
+        FROM src, unnest(regexp_split_to_array(src.title, '[\s,，。、；;|]+')) AS w
+        WHERE w <> ''
+          AND w !~ '^[一-鿿]+$'
+          AND NOT (length(w) <= 2
+                   AND w ~ '^[0-9\u2460-\u2473\u2474-\u2487\u3251-\u325F\u32B1-\u32BF\uFF10-\uFF19\u00B2\u00B3\u00B9\u2070-\u2079\u2080-\u2089\u0660-\u0669\u06F0-\u06F9\u0966-\u096F]+$')
+    ),
+    body_words AS (
+        SELECT DISTINCT lower(w) AS w
+        FROM src, unnest(regexp_split_to_array(src.body, '[\s,，。、；;|]+')) AS w
+        WHERE w <> ''
+          AND w !~ '^[一-鿿]+$'
+          AND NOT (length(w) <= 2
+                   AND w ~ '^[0-9\u2460-\u2473\u2474-\u2487\u3251-\u325F\u32B1-\u32BF\uFF10-\uFF19\u00B2\u00B3\u00B9\u2070-\u2079\u2080-\u2089\u0660-\u0669\u06F0-\u06F9\u0966-\u096F]+$')
+    ),
+    words AS (
+        SELECT w, 0 AS pri FROM title_words
+        WHERE w !~ '[\n\r\t]'
+        UNION ALL
+        SELECT w, 1 AS pri FROM body_words b
+        WHERE b.w !~ '[\n\r\t]'
+          AND NOT EXISTS (SELECT 1 FROM title_words t WHERE t.w = b.w)
+    ),
+    budget AS (
+        SELECT GREATEST(1024 - LEAST((SELECT count(*) FROM words), 256), 0) AS g_limit
+    )
+    SELECT (
+        coalesce(
+            (SELECT array_agg(t.g ORDER BY t.pri, t.g)
+             FROM (SELECT g, pri FROM grams ORDER BY pri, g
+                   LIMIT (SELECT g_limit FROM budget)) t),
+            '{}'::text[]
+        )
+        || coalesce(
+            (SELECT array_agg(t.w ORDER BY t.pri, t.w)
+             FROM (SELECT w, pri FROM words ORDER BY pri, w LIMIT 256) t),
+            '{}'::text[]
+        )
+    )
+$function$;
+
+COMMENT ON FUNCTION mem.sd_terms(text, text) IS
+  '确定性分词：标题优先 + 稳定排序 + 上限 1024（words≤256）。2026-12-30 重写';
+
+-- ---------------------------------------------------------------------
+-- ② 触发器函数：去掉外层 [1:512]（函数内部已封顶 1024）
+-- ---------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION mem.sync_search_doc()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+DECLARE
+    v_state text;
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        DELETE FROM mem.search_doc WHERE path = OLD.path;
+        RETURN OLD;
+    END IF;
+
+    IF TG_OP = 'UPDATE' AND OLD.path IS DISTINCT FROM NEW.path THEN
+        DELETE FROM mem.search_doc WHERE path = OLD.path;
+    END IF;
+
+    v_state := CASE
+        WHEN NEW.path LIKE '%/pending/%' THEN 'pending'
+        WHEN NEW.path LIKE '%/rejected/%' THEN 'rejected'
+        ELSE 'active'
+    END;
+
+    INSERT INTO mem.search_doc (path, user_id, terms, kind, updated_at, visibility, item_state)
+    VALUES (NEW.path, NEW.user_id, mem.sd_terms(NEW.title, NEW.body),
+            NEW.kind, NEW.updated_at, NEW.visibility, v_state)
+    ON CONFLICT (path) DO UPDATE SET
+        user_id    = EXCLUDED.user_id,
+        terms      = EXCLUDED.terms,
+        kind       = EXCLUDED.kind,
+        updated_at = EXCLUDED.updated_at,
+        visibility = EXCLUDED.visibility,
+        item_state = EXCLUDED.item_state;
+    RETURN NEW;
+END;
+$function$;
+
+-- ---------------------------------------------------------------------
+-- ③ 全量重刷 search_doc.terms
+--    直接更新倒排表，不动 mem.doc（不改 doc.updated_at，不触发 doc 侧监听）。
+--    分 8 批提交：单批 ~1300 篇，避免长事务撑爆 WAL 与复制延迟。
+-- ---------------------------------------------------------------------
+DO $$
+DECLARE
+    v_batch int := 0;
+    v_total int := 0;
+    v_touched int := 0;
+BEGIN
+    LOOP
+        WITH cand AS (
+            SELECT d.path FROM mem.doc d
+            ORDER BY md5(d.path)
+            LIMIT 1400 OFFSET (v_batch * 1400)
+        )
+        UPDATE mem.search_doc s
+        SET terms = mem.sd_terms(d.title, d.body)
+        FROM mem.doc d
+        WHERE d.path = s.path AND d.path IN (SELECT path FROM cand);
+        GET DIAGNOSTICS v_touched = ROW_COUNT;
+        v_total := v_total + v_touched;
+        v_batch := v_batch + 1;
+        RAISE NOTICE 'batch % done, rows=% , cumulative=%', v_batch, v_touched, v_total;
+        EXIT WHEN v_touched = 0 OR v_batch >= 20;
+    END LOOP;
+    RAISE NOTICE 'resync finished: % rows in % batches', v_total, v_batch;
+END $$;
+
+-- ---------------------------------------------------------------------
+-- ④ 校验
+-- ---------------------------------------------------------------------
+\echo '=== 校验：词条总数与上限 ==='
+SELECT count(*) AS docs,
+       sum(array_length(terms, 1)) AS total_terms,
+       max(array_length(terms, 1)) AS max_len,
+       count(*) FILTER (WHERE array_length(terms, 1) > 1024) AS over_limit,
+       count(*) FILTER (WHERE array_length(terms, 1) = 1024) AS at_1024
+FROM mem.search_doc;
+
+\echo '=== 校验：与确定性重算结果一致（必须 0 不一致）==='
+SELECT count(*) AS mismatch
+FROM mem.search_doc s JOIN mem.doc d ON d.path = s.path
+WHERE s.terms IS DISTINCT FROM mem.sd_terms(d.title, d.body);
+
+\echo '=== 校验：孤儿与缺失 ==='
+SELECT (SELECT count(*) FROM mem.search_doc s
+        WHERE NOT EXISTS (SELECT 1 FROM mem.doc d WHERE d.path = s.path)) AS orphans,
+       (SELECT count(*) FROM mem.doc d
+        WHERE NOT EXISTS (SELECT 1 FROM mem.search_doc s WHERE s.path = d.path)) AS missing;
+
+\echo '=== 校验：GIN 索引体积 ==='
+SELECT indexrelname,
+       pg_size_pretty(pg_relation_size(indexrelid)) AS size
+FROM pg_stat_user_indexes
+WHERE schemaname = 'mem' AND indexrelname LIKE '%terms%'
+ORDER BY pg_relation_size(indexrelid) DESC;
+
+-- ---------------------------------------------------------------------
+-- ⑤ 清理临时探针函数（sd_terms_v2 / sd_terms_v3 / sd_terms_full）
+--    若不存在则忽略；不影响正式 sd_terms。
+-- ---------------------------------------------------------------------
+DROP FUNCTION IF EXISTS mem.sd_terms_v2(text, text);
+DROP FUNCTION IF EXISTS mem.sd_terms_v3(text, text);
+DROP FUNCTION IF EXISTS mem.sd_terms_full(text, text);
+
+-- ── migrations/2026-12-30-c-conv-search-index.sql ──
+-- =====================================================================
+-- 2026-12-30  会话级倒排表 mem.conv_search：解决「会话可见率 0.9%~2.9%」
+-- =====================================================================
+-- 问题（线上 mem-ha 主库实测）：
+--   · mem.conv 有 5579 个会话，但 snippet 一律截到 300 字（3950 个已满上限）；
+--     平均 35.8 条消息、最长 5619 条的会话，只留 300 字摘要。
+--   · 应用侧会话粗筛是 `title ilike %kw% or snippet ilike %kw%`
+--     （app/service.py _coarse_candidates 的 conv_hit）。
+--   · 结果：搜「记忆」只有 162/5579 个会话的 snippet 命中（2.9%），
+--     搜「检索」只有 49 个（0.9%）。内容在库里，但搜不到。
+--
+-- 方案：建会话级倒排表，把会话**全文**灌进 terms，用 GIN 走 term 命中。
+--   · 行数 = 会话数（5579），不是消息数（105941）—— 一个会话一行。
+--   · 写入侧：conv_message 触发器做**增量追加**（只对新消息分词），
+--     不重算整个会话全文 —— 最大会话 389 万字符，全量重算不可接受。
+--   · 每日 CronJob 全量重刷修正增量累积的偏差（terms 封顶后新增词会被丢弃）。
+--
+-- 与 mem.search_doc 的关系：两者同 tokenizer（mem.sd_terms），口径一致。
+--   mem.search_doc = 文档级；mem.conv_search = 会话级（全文）。
+--
+-- 代价：GIN 增约 100~250MB（取决于会话长度分布）。
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+-- ① 表 + 索引
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS mem.conv_search (
+    id            text PRIMARY KEY,           -- = mem.conv.id
+    user_id       text,
+    title         text,
+    terms         text[],                    -- 会话全文 terms（上限 1024，同 sd_terms）
+    message_count integer,
+    created_at    timestamptz,
+    updated_at    timestamptz,
+    -- 删会话自动清倒排，不留孤儿（与 mem.search_doc → mem.doc 的级联同口径）。
+    -- 写入侧 mem.sync_conv_search() 本就在 conv 行不存在时跳过，所以本外键不会
+    -- 阻塞消息入库（消息先于会话到达的场景已由触发器自己挡掉）。
+    CONSTRAINT conv_search_conv_fk FOREIGN KEY (id)
+        REFERENCES mem.conv(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS conv_search_terms_gin ON mem.conv_search USING gin (terms);
+CREATE INDEX IF NOT EXISTS conv_search_user_idx  ON mem.conv_search (user_id);
+
+COMMENT ON TABLE mem.conv_search IS
+  '会话级全文倒排：id = mem.conv.id，terms = 会话全文分词（上限 1024）。2026-12-30';
+
+-- ---------------------------------------------------------------------
+-- ② 触发器：conv_message 写入时增量追加该消息的词
+--    · 只对新消息分词（sd_terms('', NEW.text)），不重算会话全文
+--    · 保序去重（新增词排到末尾，标题词仍在最前）
+--    · 封顶 1024，超出丢末尾（与 sd_terms 同一上限）
+--    · conv 行不存在时跳过（消息先于会话写入的情况）
+-- ---------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION mem.sync_conv_search()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+DECLARE
+    v_terms text[];
+    v_conv  mem.conv%ROWTYPE;
+BEGIN
+    v_terms := mem.sd_terms('', NEW.text);
+    IF v_terms IS NULL OR array_length(v_terms, 1) IS NULL THEN
+        RETURN NEW;
+    END IF;
+
+    -- 会话行可能还没写入（消息先到）：等 conv 的触发器补行，这里跳过
+    SELECT * INTO v_conv FROM mem.conv WHERE id = NEW.conversation_id;
+    IF NOT FOUND THEN
+        RETURN NEW;
+    END IF;
+
+    -- 用 INSERT ... ON CONFLICT：新会话直接建行。
+    -- 不能只 UPDATE —— 否则新会话在 conv_search 里没有行，追加的词无处可落。
+    INSERT INTO mem.conv_search
+        (id, user_id, title, terms, message_count, created_at, updated_at)
+    VALUES
+        (v_conv.id, v_conv.user_id, v_conv.title, v_terms,
+         v_conv.message_count, v_conv.created_at, now())
+    ON CONFLICT (id) DO UPDATE SET
+        terms = (
+            SELECT array_agg(y.u ORDER BY y.ord)
+            FROM (
+                SELECT DISTINCT ON (u) u, ord
+                FROM unnest(mem.conv_search.terms || EXCLUDED.terms)
+                     WITH ORDINALITY AS t(u, ord)
+            ) y
+        )[1:1024],
+        message_count = EXCLUDED.message_count,
+        updated_at = now();
+    RETURN NEW;
+END;
+$function$;
+
+DROP TRIGGER IF EXISTS conv_message_conv_search_ai ON mem.conv_message;
+CREATE TRIGGER conv_message_conv_search_ai
+AFTER INSERT OR UPDATE OF text ON mem.conv_message
+FOR EACH ROW EXECUTE FUNCTION mem.sync_conv_search();
+
+-- 会话行创建/标题变更时也建行（否则没有消息的会话进不了倒排）
+CREATE OR REPLACE FUNCTION mem.sync_conv_search_from_conv()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+BEGIN
+    INSERT INTO mem.conv_search
+        (id, user_id, title, terms, message_count, created_at, updated_at)
+    VALUES
+        (NEW.id, NEW.user_id, NEW.title,
+         (mem.sd_terms(NEW.title, coalesce(NEW.snippet, '')))[1:1024],
+         NEW.message_count, NEW.created_at, NEW.updated_at)
+    ON CONFLICT (id) DO UPDATE SET
+        user_id    = EXCLUDED.user_id,
+        title      = EXCLUDED.title,
+        updated_at = EXCLUDED.updated_at;
+    RETURN NEW;
+END;
+$function$;
+
+DROP TRIGGER IF EXISTS conv_conv_search_ai ON mem.conv;
+CREATE TRIGGER conv_conv_search_ai
+AFTER INSERT OR UPDATE OF title, snippet ON mem.conv
+FOR EACH ROW EXECUTE FUNCTION mem.sync_conv_search_from_conv();
+
+-- ---------------------------------------------------------------------
+-- ③ 回填：会话全文分词入表
+--    有消息的会话用消息全文；无消息的会话（3340 个）用 snippet。
+--    分批提交，避免长事务。
+-- ---------------------------------------------------------------------
+DO $$
+DECLARE
+    v_batch int := 0;
+    v_rows  int := 0;
+BEGIN
+    LOOP
+        WITH cand AS (
+            SELECT c.id FROM mem.conv c
+            ORDER BY md5(c.id)
+            LIMIT 400 OFFSET (v_batch * 400)
+        ),
+        agg AS (
+            SELECT c.id,
+                   c.user_id, c.title, c.message_count, c.created_at, c.updated_at,
+                   coalesce(m.msg_text, c.snippet, '') AS body
+            FROM mem.conv c
+            JOIN cand ON cand.id = c.id
+            LEFT JOIN LATERAL (
+                SELECT string_agg(mm.text, ' ' ORDER BY mm.seq) AS msg_text
+                FROM mem.conv_message mm
+                WHERE mm.conversation_id = c.id
+            ) m ON TRUE
+        )
+        INSERT INTO mem.conv_search (id, user_id, title, terms, message_count, created_at, updated_at)
+        SELECT a.id, a.user_id, a.title,
+               (mem.sd_terms(a.title, a.body))[1:1024],
+               a.message_count, a.created_at, a.updated_at
+        FROM agg a
+        ON CONFLICT (id) DO UPDATE SET
+            user_id       = EXCLUDED.user_id,
+            title         = EXCLUDED.title,
+            terms         = EXCLUDED.terms,
+            message_count = EXCLUDED.message_count,
+            updated_at    = EXCLUDED.updated_at;
+        GET DIAGNOSTICS v_rows = ROW_COUNT;
+        v_batch := v_batch + 1;
+        RAISE NOTICE 'conv_search batch % rows=%', v_batch, v_rows;
+        EXIT WHEN v_rows = 0 OR v_batch >= 40;
+    END LOOP;
+    RAISE NOTICE 'conv_search backfill done, % batches', v_batch;
+END $$;
+
+-- ---------------------------------------------------------------------
+-- ④ 校验
+-- ---------------------------------------------------------------------
+\echo '=== 校验：规模与词条 ==='
+SELECT count(*) AS convs,
+       count(*) FILTER (WHERE message_count > 0) AS with_msg,
+       count(*) FILTER (WHERE array_length(terms, 1) = 1024) AS at_1024,
+       sum(array_length(terms, 1)) AS total_terms,
+       avg(array_length(terms, 1))::numeric(10,1) AS avg_terms
+FROM mem.conv_search;
+
+\echo '=== 校验：与 mem.conv 一一对应（两侧差集必须为 0）==='
+SELECT (SELECT count(*) FROM mem.conv c
+        WHERE NOT EXISTS (SELECT 1 FROM mem.conv_search s WHERE s.id = c.id)) AS missing_in_search,
+       (SELECT count(*) FROM mem.conv_search s
+        WHERE NOT EXISTS (SELECT 1 FROM mem.conv c WHERE c.id = s.id)) AS orphan_in_search;
+
+\echo '=== 校验：会话层可见率（旧=只查 300 字 snippet / 新=全文倒排）==='
+SELECT
+    (SELECT count(*) FROM mem.conv
+      WHERE snippet ILIKE '%记忆%' OR snippet ILIKE '%检索%' OR snippet ILIKE '%部署%'
+         OR snippet ILIKE '%数据库%' OR snippet ILIKE '%触发器%') AS old_snippet_hit,
+    (SELECT count(*) FROM mem.conv_search
+      WHERE terms && ARRAY['记忆','检索','部署','数据库','触发器']::text[]) AS new_fulltext_hit,
+    (SELECT count(*) FROM mem.conv) AS total_convs;
+
+\echo '=== 校验：GIN 索引体积 ==='
+SELECT indexrelname, pg_size_pretty(pg_relation_size(indexrelid)) AS size
+FROM pg_stat_user_indexes
+WHERE schemaname = 'mem' AND indexrelname LIKE 'conv_search%'
+ORDER BY pg_relation_size(indexrelid) DESC;
+
+-- ── migrations/2026-12-30-d-conv-search-check.sql ──
+-- 2026-12-30  conv_search 校验（独立执行，避免重跑迁移）
+\echo '=== 规模与词条 ==='
+SELECT count(*) AS convs,
+       count(*) FILTER (WHERE message_count > 0) AS with_msg,
+       count(*) FILTER (WHERE array_length(terms, 1) = 1024) AS at_1024,
+       sum(array_length(terms, 1)) AS total_terms,
+       avg(array_length(terms, 1))::numeric(10,1) AS avg_terms
+FROM mem.conv_search;
+
+\echo '=== 与 mem.conv 一一对应（两侧差集必须为 0）==='
+SELECT (SELECT count(*) FROM mem.conv c
+        WHERE NOT EXISTS (SELECT 1 FROM mem.conv_search s WHERE s.id = c.id)) AS missing_in_search,
+       (SELECT count(*) FROM mem.conv_search s
+        WHERE NOT EXISTS (SELECT 1 FROM mem.conv c WHERE c.id = s.id)) AS orphan_in_search;
+
+\echo '=== 会话层可见率（旧=只查 300 字 snippet / 新=全文倒排）==='
+SELECT
+    (SELECT count(*) FROM mem.conv
+      WHERE snippet ILIKE '%记忆%' OR snippet ILIKE '%检索%' OR snippet ILIKE '%部署%'
+         OR snippet ILIKE '%数据库%' OR snippet ILIKE '%触发器%') AS old_snippet_hit,
+    (SELECT count(*) FROM mem.conv_search
+      WHERE terms && ARRAY['记忆','检索','部署','数据库','触发器']::text[]) AS new_fulltext_hit,
+    (SELECT count(*) FROM mem.conv) AS total_convs;
+
+\echo '=== 逐词命中对比 ==='
+SELECT v.w,
+       (SELECT count(*) FROM mem.conv WHERE snippet ILIKE '%' || v.w || '%') AS old_snippet,
+       (SELECT count(*) FROM mem.conv_search WHERE terms && ARRAY[v.w]::text[]) AS new_fulltext
+FROM (VALUES ('记忆'),('检索'),('部署'),('数据库'),('触发器'),('会话'),('检索器'),('索引')) v(w);
+
+\echo '=== GIN 索引体积 ==='
+SELECT indexrelname, pg_size_pretty(pg_relation_size(indexrelid)) AS size
+FROM pg_stat_user_indexes
+WHERE schemaname = 'mem' AND indexrelname LIKE 'conv_search%'
+ORDER BY pg_relation_size(indexrelid) DESC;
 
 
 -- ── 预设种子（公开层，build_init_sql.py 从库里导出）────────────────────
