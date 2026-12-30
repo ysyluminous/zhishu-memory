@@ -407,6 +407,38 @@ def _snippet_around(text: str, keyword: str, width: int = 160) -> str:
     return ("…" if start else "") + clean[start:end] + ("…" if end < len(clean) else "")
 
 
+def _doc_snippet(body: str, terms: list[str], width: int = 160) -> str:
+    """搜索结果摘要：命中位置居中，而不是从头截 320 字。
+
+    2026-12-30：长文档的命中点常落在中后段，从头截会把命中点整段截掉
+    （实测摘要呈现率仅 48%）。_snippet_around() 早就存在且会话路径在用，
+    搜索主路径却仍用 _snippet() 从头截 —— 这里复用同一能力。
+
+    锚点取「正文中最靠前出现的命中词」：命中词可能落在正文任何位置，
+    取最靠前的那个能覆盖住更多命中片段；一个都没命中就退回从头截。
+
+    宽度沿用原来的 320 字量级（width 两侧各留 160）。
+    """
+    clean = re.sub(r"<[^>]+>", " ", body or "")
+    clean = re.sub(r"\s+", " ", clean).strip()
+    if not clean:
+        return ""
+    low = clean.lower()
+    best_pos, best_kw = -1, ""
+    for t in terms or []:
+        tt = (t or "").strip().lower()
+        if not tt:
+            continue
+        pos = low.find(tt)
+        if pos >= 0 and (best_pos < 0 or pos < best_pos):
+            best_pos, best_kw = pos, tt
+    if best_pos < 0:
+        return clean[:width * 2]
+    start = max(0, best_pos - width)
+    end = min(len(clean), best_pos + len(best_kw) + width)
+    return ("…" if start else "") + clean[start:end] + ("…" if end < len(clean) else "")
+
+
 def _anchor(kind: str, ident: str, seq: int | None = None, at: str | None = None) -> str:
     """可回溯锚点：doc 用路径；会话用 session + seq + 时间。"""
     base = f"{kind}:{ident}"
@@ -685,7 +717,8 @@ def _personal_score_and_match(
 def _doc_row_item(row: Any, terms: list[str]) -> dict[str, Any]:
     """mem.doc 精排行 → 结果项（2026-12-11 c011 从 _personal_rows 内联映射抽出，字段逐一相同）。"""
     at = row[4].isoformat() if row[4] else None
-    info = _match_info(terms, row[2] or "", row[3] or "", _snippet(row[3]))
+    snippet = _doc_snippet(row[3] or "", terms)
+    info = _match_info(terms, row[2] or "", row[3] or "", snippet)
     return {
         "scope": "personal",
         "type": "doc",
@@ -693,7 +726,7 @@ def _doc_row_item(row: Any, terms: list[str]) -> dict[str, Any]:
         "kind": row[1],
         "id": row[0],
         "title": row[2] or "",
-        "snippet": _snippet(row[3]),
+        "snippet": snippet,
         "date": at,
         "at": at,
         "last_synced_at": at,
@@ -778,14 +811,19 @@ def _coarse_candidates(
             coarse_params,
         )
         doc_cands = [r[0] for r in cur.fetchall()]
-        cur.execute(
-            f"""select id from mem.conv
-                where user_id = %(uid)s and ({conv_hit})
-                  {conv_sup}
-                limit %(cand_cap)s""",
-            coarse_params,
-        )
-        conv_cands = [r[0] for r in cur.fetchall()]
+        # 会话候选优先走会话级倒排（mem.conv_search 存会话全文）；
+        # 表不存在或任何异常 → 返回 None → 回退 legacy ilike 粗筛（异常不扩散）。
+        conv_cands = _search_conv_candidates(cur, coarse_params, n_terms,
+                                              conv_sup, cand_cap)
+        if conv_cands is None:
+            cur.execute(
+                f"""select id from mem.conv
+                    where user_id = %(uid)s and ({conv_hit})
+                      {conv_sup}
+                    limit %(cand_cap)s""",
+                coarse_params,
+            )
+            conv_cands = [r[0] for r in cur.fetchall()]
     return doc_cands, conv_cands
 
 
@@ -854,9 +892,71 @@ def _search_doc_candidates(
         return None
 
 
+def _search_conv_candidates(
+    cur,
+    params: dict[str, Any],
+    n_terms: int,
+    extra_where: str,
+    cand_cap: int,
+) -> list[str] | None:
+    """会话级倒排粗筛（mem.conv_search GIN），异常或表不存在时返回 None 回退 legacy。
+
+    为什么需要：mem.conv 的 snippet 只有 300 字（5579 个会话里 3950 个已满上限），
+    legacy 粗筛是 `title ilike %kw% or snippet ilike %kw%`，长会话的命中点
+    基本落在 snippet 之外——实测搜「记忆」只有 162/5579 个会话命中（2.9%），
+    搜「检索」只有 49 个（0.9%）。内容在库里，却搜不到。
+
+    mem.conv_search 存会话全文 terms，这里用与 doc 侧完全一致的口径
+    （terms && matched + 交集计数排序）取候选：
+      - matched 取 params 里的 t{i}（纯 term），不是 p{i}（ilike 模式）
+      - 查询侧查找前 .lower()（中文不受影响）
+      - 任何异常返回 None → 调用方回退 legacy ilike 粗筛（异常不扩散）
+    """
+    try:
+        matched = [str(params.get(f"t{i}", "")).lower() for i in range(n_terms)]
+        matched = [t for t in matched if t]
+        if not matched:
+            return None
+        cur.execute(
+            f"""select id from (
+                   select cs.id,
+                          cardinality(array(select unnest(cs.terms) intersect
+                                            select unnest(%(matched)s::text[]))) as m,
+                          cs.updated_at
+                   from mem.conv_search cs
+                   where cs.user_id = %(uid)s and cs.terms && %(matched)s::text[]
+                     {extra_where}
+                   order by m desc, cs.updated_at desc
+                   limit %(cap)s
+                 ) t""",
+            {**params, "matched": matched, "cap": cand_cap},
+        )
+        return [r[0] for r in cur.fetchall()]
+    except Exception:
+        return None
+
+
+def _hit_expr(i: int, body_expr: str, fulltext_hit: str = "") -> str:
+    """第 i 个 term 的命中判定表达式（粗筛/预筛/精排共用同一口径）。
+
+    标题 ilike 或 正文 ilike；fulltext_hit 非空时再并上一个「全文命中」条件。
+
+    conv 为什么要 fulltext_hit：mem.conv.snippet 只有 300 字，长会话的命中点
+    基本落在 snippet 之外——粗筛靠 mem.conv_search 召回了，预筛/精排的
+    h_i 却全 0，结果被 cover 门槛刷掉。fulltext_hit 让三段都认会话全文命中。
+    """
+    parts = [f"title ilike %(p{i})s"]
+    if body_expr:
+        parts.append(f"{body_expr} ilike %(p{i})s")
+    if fulltext_hit:
+        parts.append(fulltext_hit)
+    return "(" + " or ".join(parts) + ")"
+
+
 def _fine_sql_builder(table: str, key_col: str, body_expr: str, n_terms: int,
                        op: str, weights: list[float] | None, quote_penalty: bool,
-                       extra: str, meta_re: str, meta_pen: float) -> str:
+                       extra: str, meta_re: str, meta_pen: float,
+                       fulltext_hit: str = "") -> str:
     """c010 变体 B（真去重）：两阶段精排 SQL。
 
     旧写法每行对每词重复求值 trigram 表达式（cover 里 ilike×N、score 里
@@ -869,7 +969,7 @@ def _fine_sql_builder(table: str, key_col: str, body_expr: str, n_terms: int,
     w = weights if weights and len(weights) == n_terms else [1.0] * n_terms
     wsum = _weight_sum(w)
     ti = [f"title ilike %(p{i})s" for i in range(n_terms)]
-    hit = [f"(title ilike %(p{i})s or {body_expr} ilike %(p{i})s)" for i in range(n_terms)]
+    hit = [_hit_expr(i, body_expr, fulltext_hit) for i in range(n_terms)]
     if table == "doc":
         cols = [f"{key_col} as k", "kind", "title", "body", "updated_at"]
     else:
@@ -936,7 +1036,8 @@ def _fine_sql_builder(table: str, key_col: str, body_expr: str, n_terms: int,
 def _presel_cands(fc, table: str, key_col: str, body_expr: str, n_terms: int,
                   params: dict[str, Any], cands: list[str],
                   extra_where: str, pre_k: int,
-                  length_penalty: bool = False) -> list[str]:
+                  length_penalty: bool = False,
+                  fulltext_hit: str = "") -> list[str]:
     """c014（2026-12-11）精排预筛：把大候选集用便宜键预排序收缩到 top-pre_k。
 
     病根：cap=2000（部署态，为保 recall）时精排 SQL 对全部候选逐行求值打分表达式
@@ -953,7 +1054,7 @@ def _presel_cands(fc, table: str, key_col: str, body_expr: str, n_terms: int,
     th = "(" + " + ".join(f"(case when title ilike %(p{i})s then 1 else 0 end)"
                         for i in range(n_terms)) + ")"
     hh = "(" + " + ".join(
-        f"(case when (title ilike %(p{i})s or {body_expr} ilike %(p{i})s) then 1 else 0 end)"
+        f"(case when ({_hit_expr(i, body_expr, fulltext_hit)}) then 1 else 0 end)"
         for i in range(n_terms)) + ")"
     if length_penalty:
         # c026：命中密度键（hh/正文长度）——倒排命中计数偏袒长文档，纯 th/hh/sq 键
@@ -1170,6 +1271,17 @@ def _personal_rows(
             cands = conv_cands  # 闭包局部名（同上）
             if not cands:
                 return []
+            # 会话全文命中条件：mem.conv.snippet 只有 300 字，长会话命中点常在其外。
+            # 粗筛已改走 mem.conv_search 倒排，这里让预筛/精排的命中判定也认全文，
+            # 否则召回了也会被 cover 门槛刷掉。matched 用纯 term（t{i}），非 ilike 模式。
+            conv_matched = [str(conv_params.get(f"t{i}", "")).lower()
+                            for i in range(n_terms)]
+            conv_matched = [t for t in conv_matched if t]
+            conv_params["matched"] = conv_matched
+            conv_fulltext_hit = (
+                "exists (select 1 from mem.conv_search cs "
+                "where cs.id = mem.conv.id and cs.terms && %(matched)s::text[])"
+            ) if conv_matched else ""
             with _conn(MEM_DSN) as c:
                 with c.cursor() as fc:
                     if preselect and len(cands) > pre_k:
@@ -1181,6 +1293,7 @@ def _personal_rows(
                                 conv_params, cands,
                                 "" if include_history else " and id <> all(%(sup)s)",
                                 pre_k,
+                                fulltext_hit=conv_fulltext_hit,
                             )
                             conv_params["conv_cands"] = cands
                         except Exception:
@@ -1193,7 +1306,7 @@ def _personal_rows(
                         _fine_sql_builder("conv", "id", "coalesce(snippet, '')", n_terms,
                                        op, weights, False,
                                        '' if include_history else ' and id <> all(%(sup)s)',
-                                       meta_re, meta_pen)
+                                       meta_re, meta_pen, conv_fulltext_hit)
                         if materialized else
                         f"""select id, source, title, snippet, updated_at, message_count, {score_conv} as score
                             from mem.conv
