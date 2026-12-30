@@ -1,6 +1,6 @@
 -- 2026-12-30 搜索倒排层（mem.search_doc）回滚
 --
--- 用途：撤销 2026-12-30-search-doc-index.sql 建立的这层倒排。
+-- 用途：撤销 2026-12-30-a-search-doc-index.sql 建立的这层倒排。
 --
 -- 重要：本脚本会 DROP 掉 mem.search_doc 表（连带 terms 倒排数据）。
 --   倒排是 doc 的派生数据，删除 doc 后可由本文件正文的 §5 回填语句完整重建；
