@@ -9966,7 +9966,11 @@ DROP FUNCTION IF EXISTS mem.sd_terms_full(text, text);
 --   · 行数 = 会话数（5579），不是消息数（105941）—— 一个会话一行。
 --   · 写入侧：conv_message 触发器做**增量追加**（只对新消息分词），
 --     不重算整个会话全文 —— 最大会话 389 万字符，全量重算不可接受。
---   · 每日 CronJob 全量重刷修正增量累积的偏差（terms 封顶后新增词会被丢弃）。
+--   · terms 封顶 1024 后，新词的增量追加会被丢弃（长会话的固有限制）。
+--     补偿方案有三条：① 满 1024 时丢最旧、保最新 ② 封顶提到 4096（GIN 体积
+--     同步涨到 ~200MB）③ 每日 CronJob 全量重刷 —— 尚未拍板。
+--     当前状态：没有全量重刷 CronJob（集群里只有 mem-pg-backup），
+--     已有 387 个会话触顶 1024，这部分会话的新内容目前搜不到。
 --
 -- 与 mem.search_doc 的关系：两者同 tokenizer（mem.sd_terms），口径一致。
 --   mem.search_doc = 文档级；mem.conv_search = 会话级（全文）。
