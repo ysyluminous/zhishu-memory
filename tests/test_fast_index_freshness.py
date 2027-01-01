@@ -26,6 +26,8 @@ class _FakeDB:
         self.full_calls = 0
         self.incr_calls = 0
         self.count_calls = 0
+        self.deep_calls = 0
+        self.chk = 999999
         self.queries = []
 
 
@@ -45,7 +47,9 @@ class _Cur:
         self.sql = sql
         self.params = params
         self.db.queries.append(sql)
-        if "count(*), max(updated_at)" in sql:
+        if "sum(length" in sql:
+            pass  # 深指纹计入 fetchone 分支，避免与快指纹重复计数
+        elif "count(*), max(updated_at)" in sql:
             self.db.count_calls += 1
         elif "updated_at >" in sql:
             self.db.incr_calls += 1
@@ -54,6 +58,9 @@ class _Cur:
 
     def fetchone(self):
         assert "count(*), max(updated_at)" in self.sql, self.sql
+        if "sum(length" in self.sql:
+            self.db.deep_calls += 1
+            return (self.db.cnt, self.db.max_at, self.db.chk)
         return (self.db.cnt, self.db.max_at)
 
     def fetchall(self):
@@ -82,7 +89,7 @@ def _reset(monkeypatch, db):
     service._FAST_CACHE.clear()
     service._FAST_CACHE.update({
         "stamp": None, "rows": [], "by_path": {}, "df": {}, "n": 0,
-        "at": 0.0, "max_at": None, "count": 0,
+        "at": 0.0, "max_at": None, "count": 0, "chk": None,
     })
 
 
@@ -100,20 +107,58 @@ def test_fingerprint_hit_skips_rebuild(monkeypatch):
     # TTL 早已过期（>60s）但指纹未变、未到 stale 阈值 → 直接复用，不查 rows
     service._FAST_CACHE["at"] = time.monotonic() - 120
     service._fast_index("owner")
-    assert db.full_calls == 1 and db.incr_calls == 0 and db.count_calls == 2
+    assert db.full_calls == 1 and db.incr_calls == 0 and db.count_calls == 2 \
+        and db.deep_calls == 1
 
 
-def test_stale_fingerprint_triggers_calibration(monkeypatch):
+def test_stale_window_reuses_via_deep_stamp(monkeypatch):
     t0 = datetime(2027, 1, 1, tzinfo=timezone.utc)
     db = _FakeDB([_row("cloud/a.md", t0)])
     _reset(monkeypatch, db)
     service._fast_index("owner")
 
-    # 超过 stale 阈值 → 强制全量校准一次
+    # 超过 stale 阈值但深指纹一致 → 只花一次深查询续期，不做全量重建
     service._FAST_CACHE["at"] = time.monotonic() - (
         service._FAST_STALE_REFRESH_SECONDS + 1)
     service._fast_index("owner")
-    assert db.full_calls == 2 and db.incr_calls == 0
+    assert db.full_calls == 1 and db.incr_calls == 0 and db.deep_calls == 2
+    assert service._FAST_CACHE["chk"] == (1, t0, 999999)
+
+
+def test_deep_mismatch_triggers_rebuild(monkeypatch):
+    t0 = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    db = _FakeDB([_row("cloud/a.md", t0)])
+    _reset(monkeypatch, db)
+    service._fast_index("owner")
+
+    # 绕过 updated_at 的外部直改：快指纹不变、深指纹变 → 全量重建
+    db.chk = 1
+    service._FAST_CACHE["at"] = time.monotonic() - (
+        service._FAST_STALE_REFRESH_SECONDS + 1)
+    service._fast_index("owner")
+    assert db.full_calls == 2 and db.deep_calls == 3
+    assert service._FAST_CACHE["chk"][2] == 1
+
+
+def test_incremental_then_stale_adopts_deep_baseline(monkeypatch):
+    t0 = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    t1 = datetime(2027, 1, 2, tzinfo=timezone.utc)
+    db = _FakeDB([_row("cloud/a.md", t0)])
+    _reset(monkeypatch, db)
+    service._fast_index("owner")
+
+    db.rows.append(_row("cloud/b.md", t1))
+    db.cnt = len(db.rows)
+    db.max_at = t1
+    service._fast_index("owner")
+    assert service._FAST_CACHE["chk"] is None  # 增量后基线未知
+
+    # stale 窗口：无旧基线可比亚 → 直接采信深指纹并续期，不重建
+    service._FAST_CACHE["at"] = time.monotonic() - (
+        service._FAST_STALE_REFRESH_SECONDS + 1)
+    service._fast_index("owner")
+    assert db.full_calls == 1 and db.deep_calls == 2
+    assert service._FAST_CACHE["chk"] == (2, t1, 999999)
 
 
 def test_changed_stamp_goes_incremental(monkeypatch):

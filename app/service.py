@@ -5385,7 +5385,7 @@ def gate(query: str, user_id: str, source: str = "gate", conversation_id: str = 
 # ---------------------------------------------------------------------------
 _FAST_CACHE: dict[str, Any] = {
     "stamp": None, "rows": [], "by_path": {}, "df": {}, "n": 0,
-    "at": 0.0, "max_at": None, "count": 0,
+    "at": 0.0, "max_at": None, "count": 0, "chk": None,
 }
 # 降级比例（2026-11-30 定）：当天 partial=true 的占比超 5% 要告警，
 # 不能等审计发现「空召回异常」才回头查。计数在内存里按天滚动，进程重启即归零，
@@ -5426,10 +5426,11 @@ def partial_stats(threshold_pct: float = 5.0, min_samples: int = 20) -> dict:
         "uptime_s": int(max(0.0, time.monotonic() - _PROCESS_STARTED_MONO)),
         "note": "内存计数，进程重启归零；样本<20 不判警；跨重启不可比，必须带 since",
     }
-# 2027-01-01（gate p95 治理）：指纹（count+max(updated_at)）未变时不再因 TTL
-# 到期而全量重建；只有超过 _FAST_STALE_REFRESH_SECONDS 才强制校验一次，兜底绕过
-# updated_at 的外部直改。旧语义是「60s（_FAST_TTL_SECONDS）必重建」，实测低流量
-# 时段每个查询 burst 的首个 gate 都要吃 ~0.5-2s 冷重建（docs 阶段 p95 1.6s）。
+# 2027-01-01（gate p95 治理）：指纹（count+max(updated_at)）未变时直接复用，不再
+# 因 TTL 到期而全量重建（旧语义「60s 必重建」让低流量时段首个 gate 吃 ~0.5-2s 冷建，
+# docs 阶段 p95 1.6s）。到校准窗口（_FAST_STALE_REFRESH_SECONDS）改用深指纹
+# （加 body 长度和，~62ms）确认无绕过 updated_at 的外部直改；一致就只花这次
+# 深查询续期，避免 p1 上线后仍被每 10 分钟一次的 750ms 重建顶到 p95≈950ms。
 _FAST_STALE_REFRESH_SECONDS = 600.0
 _FAST_COVER_FLOOR = 0.18
 # 2026-11-30（定，F1）：cover 的分母封顶。
@@ -5466,6 +5467,26 @@ def _fast_rows_sql() -> str:
     return _FAST_SQL_ROWS + noise_pool_sql()
 
 
+def _fast_deep_stamp(user_id: str):
+    """深指纹：count + max(updated_at) + body 长度和（比快指纹多 ~55ms seq 扫）。
+
+    用途：stale 校准窗口里确认没有绕过 updated_at 的外部直改（快指纹对此失明）。
+    返回 (cnt, max_at, chk)；查询失败返回 None（不阻断 gate，大不了下次再校准）。
+    """
+    try:
+        with _conn(MEM_DSN) as c:
+            with c.cursor() as cur:
+                cur.execute(
+                    "select count(*), max(updated_at), "
+                    "coalesce(sum(length(body))::bigint, 0) "
+                    "from mem.doc where user_id=%s and path not like '%%/pending/%%' "
+                    "and path not like '%%/rejected/%%'" + noise_pool_sql(),
+                    (user_id,))
+                return cur.fetchone()
+    except Exception:
+        return None
+
+
 def _fast_norm(text: str) -> str:
     return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", " ", (text or "").lower()).strip()
 
@@ -5492,9 +5513,10 @@ def _fast_index(user_id: str) -> dict[str, Any]:
     而每写完一条记忆就会变 → 写回后的第一次 gate 必然吃 600ms 重建。
     现在先走增量：只拉 updated_at > 上次 max 的行，按 gram 增减 df；
     条数变少（删除/转正移走）或变更过多时才全量重建。
-    2027-01-01 三次修：stamp 未变时直接复用（TTL 不再触发重建），仅每
-    _FAST_STALE_REFRESH_SECONDS 强制校验一次——低流量时段首个 gate 的冷重建
-    是 docs 阶段 p95 破 1s 的主因（见 _FAST_STALE_REFRESH_SECONDS 注释）。
+    2027-01-01 三次修：stamp 未变时直接复用（TTL 不再触发重建）；到
+    _FAST_STALE_REFRESH_SECONDS 校准窗口用深指纹（含 body 长度和）确认，
+    一致则只花一次深查询续期——既保留对外部直改的兜底，又避免周期性
+    750ms 重建把 p95 顶回 ~1s（见 _FAST_STALE_REFRESH_SECONDS 注释）。
     """
     now = time.monotonic()
     cache = _FAST_CACHE
@@ -5513,10 +5535,19 @@ def _fast_index(user_id: str) -> dict[str, Any]:
     cnt = int(cnt or 0)
     stamp = (cnt, max_at)
     if cache["rows"] and cache["stamp"] == stamp:
-        # 指纹未变：直接复用并续期；仅超过 stale 阈值才落到下面全量重建校准。
+        # 指纹未变：直接复用并续期。到校准窗口不重建，改用深指纹确认无直改；
+        # 一致则只花一次深查询（~62ms）续期，避开每 600s 一次的 750ms 重建尖峰。
         if now - cache["at"] < _FAST_STALE_REFRESH_SECONDS:
             cache["at"] = now
             return cache
+        deep = _fast_deep_stamp(user_id)
+        if deep is not None:
+            base = cache.get("chk")
+            cache["chk"] = deep
+            if base is None or base == deep:
+                cache["at"] = now
+                return cache
+            # 深指纹不一致 → 落到下面全量重建
 
     # ── 增量：只处理新增/改动的行 ──────────────────────────────
     if cache["rows"] and cnt >= cache["count"] and cache["max_at"] and cache["stamp"] != stamp:
@@ -5544,7 +5575,7 @@ def _fast_index(user_id: str) -> dict[str, Any]:
                 for g in row["tg"] | row["dg"]:
                     df[g] = df.get(g, 0) + 1
             cache.update({"stamp": stamp, "count": cnt, "max_at": max_at,
-                          "at": now, "n": len(rows)})
+                          "at": now, "n": len(rows), "chk": None})
             return cache
 
     # ── 全量重建 ──────────────────────────────────────────────
@@ -5562,7 +5593,8 @@ def _fast_index(user_id: str) -> dict[str, Any]:
         for g in row["tg"] | row["dg"]:
             df[g] = df.get(g, 0) + 1
     cache.update({"stamp": stamp, "rows": rows, "by_path": by_path, "df": df,
-                  "n": max(1, len(rows)), "at": now, "max_at": max_at, "count": cnt})
+                  "n": max(1, len(rows)), "at": now, "max_at": max_at, "count": cnt,
+                  "chk": _fast_deep_stamp(user_id)})
     return cache
 
 
