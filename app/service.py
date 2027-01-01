@@ -2776,7 +2776,6 @@ def _idem_lookup(key: str) -> dict[str, Any] | None:
     if not _IDEM_PATH.exists() or not key:
         return None
     now = time.time()
-    hit = None
     for line in _jsonl.lines(_IDEM_PATH):
         if not line.strip():
             continue
@@ -2791,9 +2790,12 @@ def _idem_lookup(key: str) -> dict[str, Any] | None:
         except Exception:
             continue
         if 0 <= age <= IDEM_TTL_SECONDS:
-            hit = {"doc_id": rec.get("doc_id"), "age_seconds": round(age, 1),
-                   "first_ts": rec.get("ts")}
-    return hit
+            # 命中最早一条：同键多次登记（并发/时序边界导致头几次未命中而重复写入）时，
+            # 回放必须稳定返回首次落库的 doc_id，不能指到最后一条，否则同一幂等键
+            # 的回放结果会随登记次序漂移。
+            return {"doc_id": rec.get("doc_id"), "age_seconds": round(age, 1),
+                    "first_ts": rec.get("ts")}
+    return None
 
 
 def _idem_record(key: str, doc_id: str) -> None:
