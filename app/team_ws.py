@@ -225,7 +225,7 @@ def _notify_now(payload: dict) -> int:
         if _notify_conn is None:
             import psycopg
 
-            _notify_conn = psycopg.connect(dsn, autocommit=True)
+            _notify_conn = psycopg.connect(dsn, autocommit=True, connect_timeout=2)
         with _notify_conn.cursor() as cur:
             cur.execute("select pg_notify(%s, %s)",
                         (_CHANNEL, json.dumps(payload, ensure_ascii=False)))

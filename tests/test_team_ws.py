@@ -100,3 +100,24 @@ def test_ticket_expiry_sweep() -> None:
     assert team_ws.sweep_tickets() >= 1
     assert team_ws._take_ticket(tok) == ""        # 已清理，不可再用
     assert team_ws._take_ticket(keep) == DEFAULT_USER  # 未过期的票不受影响
+
+
+def test_notify_now_connect_timeout_degrades(monkeypatch) -> None:
+    """PG 不可达时广播通知必须带超时快速降级，不能阻塞 WS 广播。"""
+    import psycopg
+
+    seen: dict = {}
+
+    def boom(*args, **kwargs):
+        seen["args"] = args
+        seen["kwargs"] = kwargs
+        raise TimeoutError("db down")
+
+    monkeypatch.setattr(team_ws.config, "MEM_DSN", "postgresql://u:p@127.0.0.1:41023/mem")
+    monkeypatch.setattr(team_ws, "_notify_conn", None)
+    monkeypatch.setattr(psycopg, "connect", boom)
+    assert team_ws._notify_now({"room": "team-default", "msg": {"id": 1}}) == 0
+    assert seen["args"][0].startswith("postgresql://")
+    assert seen["kwargs"].get("autocommit") is True
+    assert 0 < seen["kwargs"].get("connect_timeout", 0) <= 5
+    assert team_ws._notify_conn is None
