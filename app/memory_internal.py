@@ -8,7 +8,7 @@
     POST /internal/memory/context/assemble   {query, limit?, budget_tokens?, source?}
     POST /internal/memory/search             {query, limit?, scope?, kind?}
     GET  /internal/memory/doc/{doc_id}?max_chars=
-    POST /internal/memory/remember           {text, kind?, title?, topics?, anchor?, idempotency_key?, source?}
+    POST /internal/memory/remember           {text, kind?, title?, topics?, anchor?, idempotency_key?, source?, auto_review?}
     GET  /internal/memory/ping
 """
 from __future__ import annotations
@@ -255,6 +255,10 @@ def register_memory_internal(mcp) -> None:
                 "ok": False, "trace_id": _trace(request, body),
                 "error": "topics / anchor / project 至少填一项（便于检索归位与层级路由）",
             }, status_code=400)
+        # 自动审核（2027-01-01 pending 治理）：agent 通道默认开——写完即用 review 的三项
+        # 检查过滤，干净直接进正式区；不干净留在 pending/。显式传 auto_review=false 可关。
+        raw_auto = body.get("auto_review")
+        auto_review = True if raw_auto is None else str(raw_auto).strip().lower() in ("1", "true", "yes", "on")
         trace_id = _trace(request, body)
         try:
             res = await asyncio.to_thread(
@@ -267,10 +271,11 @@ def register_memory_internal(mcp) -> None:
                     anchor=anchor,
                     idem_key=str(body.get("idempotency_key") or body.get("idem_key") or "").strip()[:200],
                     project=project,
+                    auto_review=auto_review,
                 )
             )
-            log.info("memory_internal remember trace_id=%s ok=%s idem=%s",
-                     trace_id, bool(res.get("ok")), res.get("idem") or "")
+            log.info("memory_internal remember trace_id=%s ok=%s idem=%s auto_review=%s",
+                     trace_id, bool(res.get("ok")), res.get("idem") or "", auto_review)
             return JSONResponse({"ok": True, "result": res, "trace_id": trace_id})
         except ValueError as exc:
             return JSONResponse({"ok": False, "error": str(exc), "trace_id": trace_id}, status_code=400)

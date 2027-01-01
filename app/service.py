@@ -2808,12 +2808,47 @@ def _idem_record(key: str, doc_id: str) -> None:
         pass          # 幂等登记失败不能连累写入本身
 
 
+def _idem_retarget(key: str, old_doc_id: str, new_doc_id: str) -> None:
+    """文档被自动审核搬离 pending/ 后，把该键的幂等登记改指新路径。
+
+    为什么必须做：同键 30 分钟回放走的是 `_idem_lookup`（命中最早一条），
+    若登记仍指向已不存在的 pending 路径，调用方会拿到一个死 id。
+    只改本键、且只在路径确实变化时重写；登记失败与改写失败都不影响主流程。
+    """
+    try:
+        if not key or not old_doc_id or not new_doc_id or old_doc_id == new_doc_id:
+            return
+        if not _IDEM_PATH.exists():
+            return
+        lines = _IDEM_PATH.read_text(encoding="utf-8").splitlines()
+        out: list[str] = []
+        changed = False
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+            except Exception:
+                continue
+            if rec.get("key") == key and rec.get("doc_id") == old_doc_id:
+                rec["doc_id"] = new_doc_id
+                changed = True
+            out.append(json.dumps(rec, ensure_ascii=False))
+        if changed:
+            tmp = _IDEM_PATH.with_name(_IDEM_PATH.name + ".tmp")
+            tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
+            tmp.replace(_IDEM_PATH)
+    except Exception:
+        pass
+
+
 def remember(user_id: str, text: str, kind: str = "event", title: str = "", topics: str = "",
              source: str = "", anchor: str = "", supersedes: str = "",
              force_new: bool = False, idem_key: str = "",
              conversation_id: str = "", priority: int | None = None,
              pin: bool | None = None, project: str = "",
-             mandatory: bool | None = None, review_on: str = "") -> dict[str, Any]:
+             mandatory: bool | None = None, review_on: str = "",
+             auto_review: bool = False) -> dict[str, Any]:
     body = (text or "").strip()
     if not body:
         raise ValueError("内容不能为空")
@@ -3015,12 +3050,36 @@ def remember(user_id: str, text: str, kind: str = "event", title: str = "", topi
             assign = _issues.auto_assign(path, title, body, kind)
     except Exception as exc:
         assign = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-    _idem_record(idem, path)
-    return {"ok": True, "id": path, "kind": kind, "title": title, "topics": topic_list,
+    # 自动审核（2027-01-01 pending 治理）：调用方显式打开（agent 内部通道默认开），
+    # 写入落在 pending/ 时复用 review 的三项检查——干净就直接转正式区，不干净就留在
+    # pending/ 等人工。**判据只有一份**（_pending_problems），避免「机器审一套、人审另一套」。
+    final_id = path
+    review_out: dict[str, Any] | None = None
+    if auto_review and "/pending/" in path:
+        try:
+            with _conn(MEM_DSN) as ac:
+                with ac.cursor() as acur:
+                    problems, _info = _pending_problems(acur, user_id, path, kind, body, title)
+            if problems:
+                review_out = {"ok": True, "decision": "kept_pending",
+                              "problems": problems}
+            else:
+                rev = review(user_id, path, "pass",
+                             reason=("auto-pass: agent 写回（白名单 kind + anchor/idempotency）"
+                                     "，三项检查全过"),
+                             actor="ai")
+                review_out = rev
+                if rev.get("ok") and rev.get("decision") == "pass":
+                    final_id = str(rev.get("id") or path)
+                    _idem_retarget(idem, path, final_id)
+        except Exception as exc:  # noqa: BLE001
+            review_out = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    _idem_record(idem, final_id)
+    return {"ok": True, "id": final_id, "kind": kind, "title": title, "topics": topic_list,
             "observation": obs_out, "issue": assign, "idem": "miss", "idem_key": idem,
-            "auto_approved": auto_writeback,
+            "auto_approved": auto_writeback or final_id != path,
             "priority": priority, "pinned": bool(pinned), "project": project,
-            "rule": rule_rec, "version": version_info}
+            "rule": rule_rec, "version": version_info, "review": review_out}
 
 
 def _doc_meta(path: str, user_id: str) -> dict[str, str] | None:
@@ -6153,6 +6212,31 @@ def _referenced_doc(cur, user_id: str, body: str) -> str | None:
     return paths[0] if len(paths) == 1 else None
 
 
+def _pending_problems(cur, user_id: str, path: str, kind: str, body: str,
+                     title: str = "") -> tuple[list[str], dict[str, Any]]:
+    """待审三项检查（kind 白名单 / 出处 / 方向冲突），返回 (problems, info)。
+
+    review() 与 remember(auto_review=True) 共用这一份判据（2027-01-01 pending 治理）：
+    以前两份检查各写一遍，自动审核容易跟人工审核长出不同口径。
+    info 携带 conflict / supersede_of，供调用方登记「接替了哪一条」。
+    """
+    problems: list[str] = []
+    if kind not in _ALLOWED_KINDS:
+        problems.append(f"kind 不在白名单（{kind}）：只收 {sorted(_ALLOWED_KINDS)}")
+    if not _has_source(body):
+        problems.append(_SOURCE_HINT)
+    info: dict[str, Any] = {}
+    conflict = _find_conflict(cur, user_id, path, body, title)
+    if conflict and conflict.get("type") == "conflict":
+        problems.append(
+            f"与已通过的结论方向相反：{conflict['path']}（{conflict.get('why', '')}）")
+        info["conflict"] = conflict
+    elif conflict and conflict.get("type") == "supersede":
+        # 作者自己写了「撤回/修正 + 指向前一条」→ 自我修正，不进冲突队列、不拦。
+        info["supersede_of"] = conflict.get("path")
+    return problems, info
+
+
 def review(user_id: str, doc_id: str, decision: str = "pass", reason: str = "", actor: str = "user") -> dict:
     """审一条待审记忆。三项检查全过才放行；decision='force' 可跳过检查（需写 reason）。"""
     decision = (decision or "pass").strip().lower()
@@ -6174,19 +6258,8 @@ def review(user_id: str, doc_id: str, decision: str = "pass", reason: str = "", 
                 return {"ok": True, "id": path, "decision": "skip", "accepted": None,
                         "reason": "不在待审区，无需 review"}
 
-            problems: list[str] = []
-            if kind not in _ALLOWED_KINDS:
-                problems.append(f"kind 不在白名单（{kind}）：只收 {sorted(_ALLOWED_KINDS)}")
-            if not _has_source(body):
-                problems.append(_SOURCE_HINT)
-            conflict = _find_conflict(cur, user_id, path, body, title)
-            supersede_of = None
-            if conflict and conflict.get("type") == "conflict":
-                problems.append(
-                    f"与已通过的结论方向相反：{conflict['path']}（{conflict.get('why', '')}）")
-            elif conflict and conflict.get("type") == "supersede":
-                # 作者自己写了「撤回/修正 + 指向前一条」→ 自我修正，不进冲突队列、不拦。
-                supersede_of = conflict.get("path")
+            problems, info = _pending_problems(cur, user_id, path, kind, body, title)
+            supersede_of = info.get("supersede_of")
 
             forced = decision == "force"
             if problems and not forced:

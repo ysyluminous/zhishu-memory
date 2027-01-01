@@ -65,12 +65,14 @@ def _make_client(monkeypatch, calls: dict | None = None) -> TestClient:
                 "body": "正文", "hash": "abc123", "version": 2, "doc_key": "dk-1"}
 
     def fake_remember(user_id, text, kind="event", title="", topics="", source="",  # noqa: ANN001
-                      anchor="", idem_key="", project="", **kw):  # noqa: ANN001, ANN202
+                      anchor="", idem_key="", project="", auto_review=False, **kw):  # noqa: ANN001, ANN202
         calls.setdefault("remember", []).append({
             "text": text, "kind": kind, "title": title, "topics": topics,
             "source": source, "anchor": anchor, "idem_key": idem_key, "project": project,
+            "auto_review": auto_review,
         })
-        return {"ok": True, "id": "cloud/u/x.md", "idem": "new"}
+        return {"ok": True, "id": "cloud/u/x.md", "idem": "new",
+                "auto_approved": False, "review": None}
 
     monkeypatch.setattr(service, "gate", fake_gate)
     monkeypatch.setattr(service, "search", fake_search)
@@ -144,6 +146,25 @@ def test_remember_kind_whitelist_and_field_validation(monkeypatch):
     assert sent["project"] == "zhishu-agent"
     assert sent["idem_key"] == "t-7:a.md:ab12"
     assert sent["anchor"].startswith("task:t-7")
+
+
+def test_remember_auto_review_default_on_and_can_be_disabled(monkeypatch):
+    """agent 通道默认开自动审核（pending 治理），显式 false 可关。"""
+    monkeypatch.setenv("MEM_AGENT_SERVICE_TOKEN", OWNER)
+    calls: dict = {}
+    client = _make_client(monkeypatch, calls)
+    body = {"text": "引用: task:t-8 file:b.md@cd34\n标题: 交付物",
+            "kind": "artifact", "title": "交付物", "topics": "智能模式",
+            "anchor": "task:t-8 file:b.md@cd34", "project": "zhishu-agent"}
+    r = client.post("/internal/memory/remember", json=body, headers=_auth(OWNER))
+    assert r.status_code == 200
+    assert calls["remember"][0]["auto_review"] is True
+
+    body2 = dict(body, text="引用: task:t-9 file:c.md@ef56\n标题: 另一条",
+                 auto_review=False)
+    r = client.post("/internal/memory/remember", json=body2, headers=_auth(OWNER))
+    assert r.status_code == 200
+    assert calls["remember"][1]["auto_review"] is False
 
 
 def test_search_drops_event_and_tool_dump(monkeypatch):
