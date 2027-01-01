@@ -5426,7 +5426,11 @@ def partial_stats(threshold_pct: float = 5.0, min_samples: int = 20) -> dict:
         "uptime_s": int(max(0.0, time.monotonic() - _PROCESS_STARTED_MONO)),
         "note": "内存计数，进程重启归零；样本<20 不判警；跨重启不可比，必须带 since",
     }
-_FAST_TTL_SECONDS = 60.0
+# 2027-01-01（gate p95 治理）：指纹（count+max(updated_at)）未变时不再因 TTL
+# 到期而全量重建；只有超过 _FAST_STALE_REFRESH_SECONDS 才强制校验一次，兜底绕过
+# updated_at 的外部直改。旧语义是「60s（_FAST_TTL_SECONDS）必重建」，实测低流量
+# 时段每个查询 burst 的首个 gate 都要吃 ~0.5-2s 冷重建（docs 阶段 p95 1.6s）。
+_FAST_STALE_REFRESH_SECONDS = 600.0
 _FAST_COVER_FLOOR = 0.18
 # 2026-11-30（定，F1）：cover 的分母封顶。
 # 病根：分母原本是「整条 query 的权重和」，随 query 长度线性涨；分子（文档标题+描述
@@ -5488,6 +5492,9 @@ def _fast_index(user_id: str) -> dict[str, Any]:
     而每写完一条记忆就会变 → 写回后的第一次 gate 必然吃 600ms 重建。
     现在先走增量：只拉 updated_at > 上次 max 的行，按 gram 增减 df；
     条数变少（删除/转正移走）或变更过多时才全量重建。
+    2027-01-01 三次修：stamp 未变时直接复用（TTL 不再触发重建），仅每
+    _FAST_STALE_REFRESH_SECONDS 强制校验一次——低流量时段首个 gate 的冷重建
+    是 docs 阶段 p95 破 1s 的主因（见 _FAST_STALE_REFRESH_SECONDS 注释）。
     """
     now = time.monotonic()
     cache = _FAST_CACHE
@@ -5505,8 +5512,11 @@ def _fast_index(user_id: str) -> dict[str, Any]:
         return cache
     cnt = int(cnt or 0)
     stamp = (cnt, max_at)
-    if cache["rows"] and cache["stamp"] == stamp and now - cache["at"] < _FAST_TTL_SECONDS:
-        return cache
+    if cache["rows"] and cache["stamp"] == stamp:
+        # 指纹未变：直接复用并续期；仅超过 stale 阈值才落到下面全量重建校准。
+        if now - cache["at"] < _FAST_STALE_REFRESH_SECONDS:
+            cache["at"] = now
+            return cache
 
     # ── 增量：只处理新增/改动的行 ──────────────────────────────
     if cache["rows"] and cnt >= cache["count"] and cache["max_at"] and cache["stamp"] != stamp:
