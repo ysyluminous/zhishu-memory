@@ -34,19 +34,24 @@ from app import service  # noqa: E402
 from app.config import DEFAULT_USER  # noqa: E402
 
 
+def _q(name: str) -> str:
+    """标识符引用：stamp 里带连字符，不加引号会被当成减法表达式。"""
+    return '"' + name.replace('"', '""') + '"'
+
+
 def _backup(cur, user_id: str, stamp: str) -> dict[str, str]:
     """把待审相关行备份成表，返回表名与回滚 SQL。"""
     doc_tbl = f"mem.bak_pending_doc_{stamp}"
     edge_tbl = f"mem.bak_pending_edge_{stamp}"
-    cur.execute(f"drop table if exists {doc_tbl}")
-    cur.execute(f"drop table if exists {edge_tbl}")
+    cur.execute(f"drop table if exists {_q(doc_tbl)}")
+    cur.execute(f"drop table if exists {_q(edge_tbl)}")
     cur.execute(
-        f"create table {doc_tbl} as select * from mem.doc "
+        f"create table {_q(doc_tbl)} as select * from mem.doc "
         f"where user_id=%(uid)s and path like '%%/pending/%%'",
         {"uid": user_id},
     )
     cur.execute(
-        f"create table {edge_tbl} as select * from mem.edge "
+        f"create table {_q(edge_tbl)} as select * from mem.edge "
         f"where user_id=%(uid)s and src like '%%/pending/%%'",
         {"uid": user_id},
     )
@@ -56,9 +61,9 @@ def _backup(cur, user_id: str, stamp: str) -> dict[str, str]:
         "rollback_sql": (
             f"-- 回滚：把路径改回去（两张表都存了改前状态）\n"
             f"update mem.doc d set path=b.path, kind=b.kind, title=b.title, body=b.body, "
-            f"hash=b.hash, updated_at=b.updated_at from {doc_tbl} b "
+            f"hash=b.hash, updated_at=b.updated_at from {_q(doc_tbl)} b "
             f"where d.user_id=b.user_id and d.path = replace(b.path, '/pending/', '/');\n"
-            f"update mem.edge e set src=b.src from {edge_tbl} b "
+            f"update mem.edge e set src=b.src from {_q(edge_tbl)} b "
             f"where e.user_id=b.user_id and e.src = replace(b.src, '/pending/', '/');\n"
             f"-- 注意：review 通过时若发生过 supersede 登记/rules.approve，回滚需另行清理。"
         ),
