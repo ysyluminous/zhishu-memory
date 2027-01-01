@@ -270,9 +270,14 @@ def _coverage(query_grams: set[str], text_grams: set[str]) -> float:
 
 # 2027-01-01（gate p95 三轮：导航打分）线上实测：navigate 稳态 ~104ms，其中 ~96ms
 # 是每请求对全部 763 个事项重算 _nav_text + 2-gram（Pod 内探针：grams_all 95.7ms、
-# cov_loop 89.7ms、命中缓存后 0.8ms）。按 issues.jsonl (mtime_ns, size) 做进程级
-# 缓存「匹配文本 + gram 集」，文件一变即重建；navigate 与 BM25 共用同一份。
-_NAV_CACHE: dict[str, Any] = {"stamp": False, "texts": {}, "grams": {}}
+# cov_loop 89.7ms、命中缓存后 0.8ms）。先按 (mtime_ns, size) 做整体快路径。
+#
+# 2027-01-01（gate p95 四轮）：p3 上线后生产 issue 阶段仍 p50 62ms/p90 302ms——agent 每次
+# remember 都会写 issues.jsonl（新建/更新事项），旧缓存按 mtime 整体失效，下一请求要付
+# ~95ms gram 重建 + ~150ms BM25 全量重建。改为：签名（title, summary）逐条比对，未变
+# 条目直接复用旧 text/gram；变更条目只重算自己；BM25 索引用 replace_docs 增量维护。
+_NAV_CACHE: dict[str, Any] = {"stamp": False, "sig": {}, "texts": {}, "grams": {}}
+_BM25_INDEX: Any = None          # 由 _nav_corpus 增量维护，_bm25_scores 只读
 
 
 def _nav_stamp():
@@ -283,17 +288,47 @@ def _nav_stamp():
         return None
 
 
+def _nav_signature(state: dict[str, dict[str, Any]]) -> dict[str, tuple[str, str]]:
+    """_nav_text 的全部输入就是 title + summary（mainline 也由 summary 派生）。"""
+    return {iid: (it.get("title") or "", it.get("summary") or "")
+            for iid, it in state.items()}
+
+
 def _nav_corpus() -> tuple[dict[str, str], dict[str, set[str]]]:
-    """事项匹配语料（标题+主线+摘要前 400 字）与其 2-gram 集，跨请求复用。"""
+    """事项匹配语料（标题+主线+摘要前 400 字）与其 2-gram 集，跨请求复用。
+
+    两级复用：① 文件指纹未变 → 直接返回；② 指纹变了但大部分事项未变 →
+    只重算变化的条目，并让 BM25 索引增量更新。
+    """
+    global _BM25_INDEX
     stamp = _nav_stamp()
     c = _NAV_CACHE
-    if c["stamp"] != stamp:
-        state = load_issues(include_archived=False)
-        texts = {iid: _nav_text(it) for iid, it in state.items()}
-        c["texts"] = texts
-        c["grams"] = {iid: _text_grams(t) for iid, t in texts.items()}
-        c["stamp"] = stamp
-    return c["texts"], c["grams"]
+    if c["stamp"] == stamp:
+        return c["texts"], c["grams"]
+    state = load_issues(include_archived=False)
+    sig = _nav_signature(state)
+    prev_sig = c["sig"]
+    old_texts = c["texts"]
+    old_grams = c["grams"]
+    texts: dict[str, str] = {}
+    grams: dict[str, set[str]] = {}
+    for iid, item in state.items():
+        if iid in old_texts and prev_sig.get(iid) == sig[iid]:
+            texts[iid] = old_texts[iid]
+            grams[iid] = old_grams[iid]
+            continue
+        text = _nav_text(item)
+        texts[iid] = text
+        grams[iid] = _text_grams(text)
+    c["stamp"] = stamp
+    c["sig"] = sig
+    c["texts"] = texts
+    c["grams"] = grams
+    if _BM25_INDEX is None:
+        _BM25_INDEX = _BM25(texts)
+    else:
+        _BM25_INDEX.replace_docs(texts)
+    return texts, grams
 
 
 def _gram_counts(text: str) -> dict[str, int]:
@@ -319,7 +354,6 @@ def _gram_counts(text: str) -> dict[str, int]:
 # 的 query——所有事项里都没有「死循环」，BM25 也救不了，这类就该落到 L2/L3 兜底。
 # 命中率不能、也不该追求 100%。
 
-_BM25_CACHE: dict[str, Any] = {"stamp": None, "index": None}
 _BM25_K1 = 1.2
 _BM25_B = 0.75
 
@@ -328,16 +362,43 @@ class _BM25:
     """对事项文本建 2-gram BM25；分数归一化到 0-1（除以该 query 的 IDF 总和）。"""
 
     def __init__(self, docs: dict[str, str]):
-        self.tfs: dict[str, dict[str, int]] = {k: _gram_counts(v) for k, v in docs.items()}
-        self.dls: dict[str, int] = {k: sum(tf.values()) for k, tf in self.tfs.items()}
-        self.avgdl = (sum(self.dls.values()) / len(self.dls)) if self.dls else 1.0
-        df: dict[str, int] = {}
-        for tf in self.tfs.values():
-            for g in tf:
-                df[g] = df.get(g, 0) + 1
-        self.df = df
-        self.n = max(1, len(self.tfs))
+        self.docs: dict[str, str] = {}
+        self.tfs: dict[str, dict[str, int]] = {}
+        self.dls: dict[str, int] = {}
+        self.avgdl = 1.0
+        self.df: dict[str, int] = {}
+        self.n = 1
         self._idf: dict[str, float] = {}
+        for did, text in docs.items():
+            self._add_doc(did, text)
+
+    def _refresh_len(self) -> None:
+        self.n = max(1, len(self.tfs))
+        self.avgdl = (sum(self.dls.values()) / len(self.dls)) if self.dls else 1.0
+        self._idf.clear()
+
+    def _drop_doc(self, did: str) -> None:
+        tf = self.tfs.pop(did, None)
+        if tf is None:
+            return
+        self.dls.pop(did, None)
+        for g in tf:
+            left = self.df.get(g, 0) - 1
+            if left > 0:
+                self.df[g] = left
+            else:
+                self.df.pop(g, None)
+        self.docs.pop(did, None)
+        self._refresh_len()
+
+    def _add_doc(self, did: str, text: str) -> None:
+        tf = _gram_counts(text)
+        self.tfs[did] = tf
+        self.dls[did] = sum(tf.values())
+        for g in tf:
+            self.df[g] = self.df.get(g, 0) + 1
+        self.docs[did] = text
+        self._refresh_len()
 
     def idf(self, gram: str) -> float:
         cached = self._idf.get(gram)
@@ -369,15 +430,26 @@ class _BM25:
         return out
 
 
+    def replace_docs(self, docs: dict[str, str]) -> None:
+        """按最新语料增量更新索引：只删消失/替换变更的条目，未变条目原样保留。"""
+        old = self.docs
+        for did in list(old.keys()):
+            if did not in docs:
+                self._drop_doc(did)
+        for did, text in docs.items():
+            if old.get(did) != text:
+                if did in old:
+                    self._drop_doc(did)
+                self._add_doc(did, text)
+
+
 def _bm25_scores(query: str) -> dict[str, float]:
-    """带缓存的事项 BM25 打分（与导航共用语料缓存，按 issues.jsonl mtime 失效）。"""
-    docs, _ = _nav_corpus()
-    stamp = _NAV_CACHE["stamp"]
-    if _BM25_CACHE["stamp"] != stamp or _BM25_CACHE["index"] is None:
-        _BM25_CACHE["index"] = _BM25(docs)
-        _BM25_CACHE["stamp"] = stamp
+    """事项 BM25 打分：索引由 _nav_corpus 随语料增量维护，这里只查询。"""
+    _nav_corpus()
+    if _BM25_INDEX is None:
+        return {}
     try:
-        return _BM25_CACHE["index"].scores(query)
+        return _BM25_INDEX.scores(query)
     except Exception:
         return {}
 

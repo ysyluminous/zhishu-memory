@@ -1,11 +1,16 @@
-"""gate p95 三轮：导航语料（_nav_text + 2-gram）进程级缓存回归。
+"""gate p95 三/四轮：导航语料（_nav_text + 2-gram）复用与 BM25 增量索引回归。
 
-线上实测（Pod 内探针）：navigate 稳态 ~104ms，其中 ~96ms 是每请求对全部事项重算
-匹配文本与 2-gram；命中缓存后同样的循环只要 ~0.8ms。这里锁住四件事：
-① 同一文件重复取语料只加载一次 issues.jsonl；
-② 文件内容变化（mtime/size 变）立即失效重建；
-③ BM25 与导航共用同一份语料，不额外触发加载；
-④ 冷启动与命中缓存的 navigate 结果逐字段一致（缓存不许改变排序/分数）。
+背景（生产实测）：navigate 稳态 ~104ms，其中 95.7ms 是每请求对全部事项重算匹配文本与
+2-gram；命中缓存后同等循环 0.84ms。p3 按文件指纹整体缓存后，agent 每次 remember 写
+issues.jsonl 都会让缓存整体失效（下一请求 ~95ms gram + ~150ms BM25 全量重建），
+生产 issue 阶段仍 p50 62ms / p90 302ms。p4 改为逐条签名复用 + BM25.replace_docs 增量。
+
+锁住五件事：
+① 文件指纹未变时零加载、原对象返回；
+② 单个事项变更只重算它自己，其余条目的 text/gram 对象原样复用；
+③ 增量维护的 BM25 索引与「按最新语料全新构建」在 TF/df/分数上完全一致；
+④ archive 后条目从语料与索引中消失；
+⑤ 冷启动与复用后的 navigate 结果逐字段一致。
 """
 
 from __future__ import annotations
@@ -19,10 +24,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import issues  # noqa: E402
 
 
-def _mk(iid: str, title: str, summary: str = "") -> dict:
-    return {"ts": "2027-01-01T00:00:00+00:00", "action": "create", "issue_id": iid,
-            "title": title, "project": "p", "path": f"cloud/p/{iid}.md",
+def _mk(iid: str, title: str, summary: str = "", ts: str = "2027-01-01T00:00:00+00:00") -> dict:
+    return {"ts": ts, "action": "create", "issue_id": iid, "title": title,
+            "project": "p", "path": f"cloud/p/{iid}.md",
             "priority": 2, "method": "rule", "summary": summary}
+
+
+def _upd(iid: str, **fields) -> dict:
+    return {"ts": "2027-01-02T00:00:00+00:00", "action": "update", "issue_id": iid, **fields}
+
+
+def _arc(iid: str) -> dict:
+    return {"ts": "2027-01-03T00:00:00+00:00", "action": "archive", "issue_id": iid}
 
 
 def _write(path: Path, rows: list[dict]) -> None:
@@ -32,10 +45,15 @@ def _write(path: Path, rows: list[dict]) -> None:
         encoding="utf-8")
 
 
+def _append(path: Path, rec: dict) -> None:
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
 def _reset(monkeypatch, path: Path) -> None:
     monkeypatch.setattr(issues, "_ISSUES", path)
-    issues._NAV_CACHE.update({"stamp": False, "texts": {}, "grams": {}})
-    issues._BM25_CACHE.update({"stamp": None, "index": None})
+    issues._NAV_CACHE.update({"stamp": False, "sig": {}, "texts": {}, "grams": {}})
+    issues._BM25_INDEX = None
     issues.begin_request()
 
 
@@ -51,7 +69,21 @@ def _counted_loads(monkeypatch) -> list[int]:
     return calls
 
 
-def test_corpus_reused_until_file_changes(monkeypatch, tmp_path):
+def _assert_index_matches_fresh(texts: dict[str, str]) -> None:
+    idx = issues._BM25_INDEX
+    fresh = issues._BM25(dict(texts))
+    assert idx.tfs == fresh.tfs
+    assert idx.dls == fresh.dls
+    assert idx.df == fresh.df
+    assert abs(idx.avgdl - fresh.avgdl) < 1e-12
+    for q in ("记忆与检索", "部署与运维 端口", "CMS 图书页 分类"):
+        got, want = idx.scores(q), fresh.scores(q)
+        assert got.keys() == want.keys(), q
+        for k in got:
+            assert abs(got[k] - want[k]) < 1e-9, (q, k, got[k], want[k])
+
+
+def test_unchanged_file_zero_reload_and_same_objects(monkeypatch, tmp_path):
     path = tmp_path / "issues.jsonl"
     _write(path, [_mk("a", "记忆与检索"), _mk("b", "部署与运维")])
     _reset(monkeypatch, path)
@@ -59,32 +91,104 @@ def test_corpus_reused_until_file_changes(monkeypatch, tmp_path):
 
     t1, g1 = issues._nav_corpus()
     t2, g2 = issues._nav_corpus()
-    assert len(calls) == 1, calls
-    assert t1 == t2 and g1 == g2
+    assert len(calls) == 1, "文件指纹未变不该重新加载"
+    assert t1 is t2 and g1 is g2
     assert set(t1) == {"a", "b"}
-
-    # 语料一变（新增事项，文件 mtime/size 同时变）必须重建；
-    # begin_request 模拟下一轮 gate：请求级快照换成新文件内容
-    _write(path, [_mk("a", "记忆与检索"), _mk("b", "部署与运维"),
-                  _mk("c", "新增事项", "补充一段摘要")])
-    issues.begin_request()
-    t3, g3 = issues._nav_corpus()
-    assert len(calls) == 2, calls
-    assert set(t3) == {"a", "b", "c"}
-    assert g3.keys() == t3.keys()
+    _assert_index_matches_fresh(t1)
 
 
-def test_bm25_shares_corpus_no_extra_load(monkeypatch, tmp_path):
+def test_single_change_recomputes_only_that_item(monkeypatch, tmp_path):
     path = tmp_path / "issues.jsonl"
-    _write(path, [_mk("a", "记忆与检索", "检索链路")])
+    _write(path, [_mk("a", "记忆与检索"), _mk("b", "部署与运维", "服务守护")])
     _reset(monkeypatch, path)
     calls = _counted_loads(monkeypatch)
 
-    issues._nav_corpus()
+    t1, g1 = issues._nav_corpus()
     n = len(calls)
+
+    _append(path, _upd("a", title="记忆与检索（含门控）"))
+    issues.begin_request()
+    t2, g2 = issues._nav_corpus()
+
+    assert len(calls) == n + 1
+    assert t2["a"] != t1["a"]
+    assert t2["b"] is t1["b"] and g2["b"] is g1["b"], "未变条目必须原对象复用"
+    _assert_index_matches_fresh(t2)
+
+
+def test_archive_removes_from_corpus_and_index(monkeypatch, tmp_path):
+    path = tmp_path / "issues.jsonl"
+    _write(path, [_mk("a", "记忆与检索"), _mk("b", "部署与运维")])
+    _reset(monkeypatch, path)
+    issues._nav_corpus()
+
+    _append(path, _arc("a"))
+    issues.begin_request()
+    texts, grams = issues._nav_corpus()
+    assert set(texts) == {"b"} and set(grams) == {"b"}
     scores = issues._bm25_scores("记忆与检索")
-    assert scores.get("a", 0) > 0
-    assert len(calls) == n, "BM25 复用导航语料缓存，不该再加载事项"
+    assert "a" not in scores
+    _assert_index_matches_fresh(texts)
+
+
+def test_many_mutations_stay_equal_to_fresh(monkeypatch, tmp_path):
+    path = tmp_path / "issues.jsonl"
+    rows = [_mk(f"i{i}", f"事项 {i}", f"摘要内容 {i} " * (i % 5 + 1)) for i in range(12)]
+    _write(path, rows)
+    _reset(monkeypatch, path)
+    issues._nav_corpus()
+
+    for step in range(6):
+        # 更新一个已有事项（保留在 rows 里），再按步交替做归档/新建
+        _append(path, _upd(f"i{step}", title=f"事项 {step} 改"))
+        if step % 2 == 0:
+            _append(path, _arc(f"i{step + 6}"))
+            rows = [r for r in rows if r["issue_id"] != f"i{step + 6}"]
+        else:
+            new_id = f"n{step}"
+            rec = _mk(new_id, f"新增 {step}", "新事项摘要")
+            rows.append(rec)
+            _append(path, rec)
+        issues.begin_request()
+        texts, _ = issues._nav_corpus()
+        expect_ids = {r["issue_id"] for r in rows}
+        assert set(texts) == expect_ids, (step, set(texts) ^ expect_ids)
+        _assert_index_matches_fresh(texts)
+
+
+def test_random_mutations_index_equals_fresh(monkeypatch=None, tmp_path=None):
+    """随机增删改 30 轮：增量索引每一步都要和全新构建逐字段一致（含分数）。"""
+    import random
+
+    rng = random.Random(20270101)
+    words = ["记忆", "检索", "部署", "运维", "门控", "缓存", "索引", "镜像",
+             "网关", "端口", "归档", "摘要"]
+
+    def rand_text(n):
+        return "".join(rng.choice(words) for _ in range(n))
+
+    docs = {f"d{i}": rand_text(rng.randint(1, 40)) for i in range(40)}
+    idx = issues._BM25(dict(docs))
+    for _ in range(30):
+        op = rng.random()
+        if op < 0.4:
+            did = f"d{rng.randrange(60)}"
+            docs[did] = rand_text(rng.randint(1, 40))
+        elif op < 0.7 and docs:
+            docs.pop(rng.choice(list(docs)), None)
+        else:
+            did = rng.choice(list(docs))
+            docs[did] = rand_text(rng.randint(1, 40))
+        idx.replace_docs(docs)
+        fresh = issues._BM25(dict(docs))
+        assert idx.tfs == fresh.tfs and idx.dls == fresh.dls and idx.df == fresh.df
+        assert abs(idx.avgdl - fresh.avgdl) < 1e-12
+        for _q in range(3):
+            q = rand_text(rng.randint(1, 6))
+            got, want = idx.scores(q), fresh.scores(q)
+            assert got.keys() == want.keys(), q
+            for k in got:
+                assert abs(got[k] - want[k]) < 1e-9, (q, k)
 
 
 def test_navigate_cold_and_warm_identical(monkeypatch, tmp_path):
@@ -115,16 +219,18 @@ def main() -> None:
             self._undo = []
 
         def setattr(self, obj, name, value):
-            old = getattr(obj, name)
-            self._undo.append((obj, name, old))
+            self._undo.append((obj, name, getattr(obj, name)))
             setattr(obj, name, value)
 
         def undo(self):
             for obj, name, old in reversed(self._undo):
                 setattr(obj, name, old)
 
-    for case in (test_corpus_reused_until_file_changes,
-                 test_bm25_shares_corpus_no_extra_load,
+    for case in (test_unchanged_file_zero_reload_and_same_objects,
+                 test_single_change_recomputes_only_that_item,
+                 test_archive_removes_from_corpus_and_index,
+                 test_many_mutations_stay_equal_to_fresh,
+                 test_random_mutations_index_equals_fresh,
                  test_navigate_cold_and_warm_identical):
         mp = _MP()
         with tempfile.TemporaryDirectory() as d:
