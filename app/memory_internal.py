@@ -28,23 +28,43 @@ from .json_out import SafeJSONResponse as JSONResponse
 
 log = logging.getLogger("zhishu-memory.memory_internal")
 
+# agent 通道 kind 白名单（2027-01-01 写回治理 P2）：只收「结论/知识类」实体；
+# event 流水不从这里进（走 mem 会话层 ingest_event / conversation_sync），
+# 避免引擎公告与事件流水淹掉检索池（存量 tool/* dump 的增量侧对应措施）。
+_AGENT_KINDS = {"decision", "rule", "redline", "postmortem", "artifact", "note"}
 
-def _expected_token() -> str:
-    return (os.getenv("MEM_AGENT_SERVICE_TOKEN") or "").strip()
+
+def _tokens() -> tuple[str, str, str]:
+    """(owner, read, write) 三档令牌；未单独配置 read/write 时回落 owner。"""
+    owner = (os.getenv("MEM_AGENT_SERVICE_TOKEN") or "").strip()
+    read = (os.getenv("MEM_AGENT_SERVICE_TOKEN_READ") or "").strip() or owner
+    write = (os.getenv("MEM_AGENT_SERVICE_TOKEN_WRITE") or "").strip() or owner
+    return owner, read, write
 
 
-def _auth_error(request: Request) -> JSONResponse | None:
-    expected = _expected_token()
-    if not expected:
+def _auth_error(request: Request, need: str = "read") -> JSONResponse | None:
+    owner, read_tok, write_tok = _tokens()
+    if not owner and not read_tok and not write_tok:
         return JSONResponse({"ok": False, "error": "internal memory API 未配置 MEM_AGENT_SERVICE_TOKEN"}, status_code=503)
     got = (request.headers.get("x-agent-token") or "").strip()
     if not got:
         auth = (request.headers.get("authorization") or "").strip()
         if auth.lower().startswith("bearer "):
             got = auth[7:].strip()
-    if not got or not hmac.compare_digest(got, expected):
-        return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
+    allowed = {write_tok} if need == "write" else {read_tok, write_tok}
+    allowed.discard("")
+    if not got or not any(hmac.compare_digest(got, t) for t in allowed):
+        return JSONResponse({"ok": False, "error": f"unauthorized（需要 {need} 权限）"}, status_code=401)
     return None
+
+
+def _is_noise_item(item: dict[str, Any]) -> bool:
+    """检索池噪声：event 流水 与 tool/* dump（控制面/模型工具dump 不进检索池）。"""
+    if not isinstance(item, dict):
+        return True
+    rid = str(item.get("id") or item.get("path") or "")
+    kind = str(item.get("kind") or "").lower()
+    return kind == "event" or rid.startswith("tool/")
 
 
 def _trace(request: Request, body: dict[str, Any] | None = None) -> str:
@@ -82,6 +102,8 @@ def _shape_assemble(g: dict[str, Any], *, budget_tokens: int, limit: int) -> dic
             continue
         did = str(d.get("id") or d.get("path") or "")
         if not did:
+            continue
+        if _is_noise_item(d):
             continue
         docs.append({
             "id": did, "title": str(d.get("title") or did)[:160],
@@ -167,6 +189,18 @@ def register_memory_internal(mcp) -> None:
             res = await asyncio.to_thread(
                 lambda: service.search(query, DEFAULT_USER, limit=limit, scope=scope, kind=kind)
             )
+            # 控制面检索池收敛：event 流水与 tool/* dump 默认不进结果（2027-01-01 P2-b）。
+            if isinstance(res, dict):
+                for key in ("results", "rules"):
+                    items = res.get(key)
+                    if isinstance(items, list):
+                        kept = [r for r in items if not _is_noise_item(r)]
+                        if len(kept) != len(items):
+                            log.info("memory_internal search filtered %s=%d->%d",
+                                     key, len(items), len(kept))
+                        res[key] = kept
+                if isinstance(res.get("count"), int):
+                    res["count"] = len(res.get("results") or [])
             log.info("memory_internal search trace_id=%s limit=%s scope=%s", trace_id, limit, scope)
             return JSONResponse({"ok": True, "result": res, "trace_id": trace_id})
         except Exception as exc:  # noqa: BLE001
@@ -178,7 +212,8 @@ def register_memory_internal(mcp) -> None:
         if err is not None:
             return err
         trace_id = _trace(request)
-        doc_id = str(request.path_params.get("doc_id") or "").strip()
+        # path converter 可能带回尾部斜杠/空白，清一下再查库
+        doc_id = str(request.path_params.get("doc_id") or "").strip().strip("/")
         if not doc_id:
             return JSONResponse({"ok": False, "error": "doc_id 必填"}, status_code=400)
         try:
@@ -194,7 +229,7 @@ def register_memory_internal(mcp) -> None:
             return JSONResponse({"ok": False, "error": f"{type(exc).__name__}: {exc}"[:300], "trace_id": trace_id}, status_code=500)
 
     async def remember(request: Request) -> JSONResponse:
-        err = _auth_error(request)
+        err = _auth_error(request, need="write")
         if err is not None:
             return err
         try:
@@ -205,17 +240,33 @@ def register_memory_internal(mcp) -> None:
         text = str(body.get("text") or "").strip()
         if not text:
             return JSONResponse({"ok": False, "error": "text 必填"}, status_code=400)
+        kind = str(body.get("kind") or "note").strip().lower() or "note"
+        if kind not in _AGENT_KINDS:
+            return JSONResponse({
+                "ok": False, "trace_id": _trace(request, body),
+                "error": (f"kind 不在 agent 白名单（{kind}）：只收 {sorted(_AGENT_KINDS)}；"
+                          "event 流水请走会话层 ingest_event / conversation_sync"),
+            }, status_code=400)
+        topics = str(body.get("topics") or "").strip()[:300]
+        anchor = str(body.get("anchor") or "").strip()[:300]
+        project = str(body.get("project") or "").strip()[:200]
+        if not (topics or anchor or project):
+            return JSONResponse({
+                "ok": False, "trace_id": _trace(request, body),
+                "error": "topics / anchor / project 至少填一项（便于检索归位与层级路由）",
+            }, status_code=400)
         trace_id = _trace(request, body)
         try:
             res = await asyncio.to_thread(
                 lambda: service.remember(
                     DEFAULT_USER, text,
-                    kind=str(body.get("kind") or "event").strip() or "event",
+                    kind=kind,
                     title=str(body.get("title") or "").strip()[:200],
-                    topics=str(body.get("topics") or "").strip()[:300],
+                    topics=topics,
                     source=str(body.get("source") or "zhishu-agent").strip()[:80] or "zhishu-agent",
-                    anchor=str(body.get("anchor") or "").strip()[:300],
+                    anchor=anchor,
                     idem_key=str(body.get("idempotency_key") or body.get("idem_key") or "").strip()[:200],
+                    project=project,
                 )
             )
             log.info("memory_internal remember trace_id=%s ok=%s idem=%s",
@@ -236,6 +287,8 @@ def register_memory_internal(mcp) -> None:
 
     mcp.custom_route("/internal/memory/context/assemble", methods=["POST"])(assemble)
     mcp.custom_route("/internal/memory/search", methods=["POST"])(search)
-    mcp.custom_route("/internal/memory/doc/{doc_id}", methods=["GET"])(doc)
+    # doc_id 就是 mem.doc.path（cloud/<user>/xxx.md，必含斜杠），必须用 path
+    # converter；单段 {doc_id} 对端上来的 %2F 解码后匹配不到，会 404。
+    mcp.custom_route("/internal/memory/doc/{doc_id:path}", methods=["GET"])(doc)
     mcp.custom_route("/internal/memory/remember", methods=["POST"])(remember)
     mcp.custom_route("/internal/memory/ping", methods=["GET"])(ping)

@@ -2299,7 +2299,7 @@ def doc_get(user_id: str, doc_id: str, max_chars: int = 20000) -> dict[str, Any]
     with _conn(MEM_DSN) as c:
         with c.cursor() as cur:
             cur.execute(
-                "select path, kind, title, body, updated_at from mem.doc "
+                "select path, kind, title, body, updated_at, hash, version, doc_key from mem.doc "
                 "where user_id=%s and path=%s",
                 (user_id, path),
             )
@@ -2308,9 +2308,12 @@ def doc_get(user_id: str, doc_id: str, max_chars: int = 20000) -> dict[str, Any]
         return {"ok": False, "error": "not found", "id": path}
     body = row[3] or ""
     at = row[4].isoformat() if row[4] else None
+    # hash/version/doc_key（2027-01-01 P2）：调用方（agent 控制面）用 hash 核验引用的
+    # 是不是同一版正文，version/doc_key 用于版本化引用；老行缺列时回落空串/1。
     return {
         "ok": True, "id": row[0], "kind": row[1], "title": row[2] or "",
         "updated_at": at, "anchor": _anchor("mem.doc", row[0], at=at),
+        "hash": row[5] or "", "version": int(row[6] or 1), "doc_key": row[7] or "",
         "chars": len(body), "body": body[:max_chars],
         "truncated": len(body) > max_chars, "max_chars": max_chars,
     }
