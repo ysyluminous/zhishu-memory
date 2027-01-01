@@ -59,7 +59,11 @@ def _auth_error(request: Request, need: str = "read") -> JSONResponse | None:
 
 
 def _is_noise_item(item: dict[str, Any]) -> bool:
-    """检索池噪声：event 流水 与 tool/* dump（控制面/模型工具dump 不进检索池）。"""
+    """检索池噪声：event 流水 与 tool/* dump（控制面/模型工具dump 不进检索池）。
+
+    2027-01-01：service 检索 SQL 已按同一口径排除（noise_pool_sql，默认开），
+    这里是双保险——即便 MEM_SEARCH_NOISE_FILTER=0 回退，internal 面仍不返回噪声。
+    """
     if not isinstance(item, dict):
         return True
     rid = str(item.get("id") or item.get("path") or "")

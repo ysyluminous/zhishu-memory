@@ -72,6 +72,24 @@ def _env_float(name: str, default: float) -> float:
     return v if v > 0 else default
 
 
+def noise_pool_sql() -> str:
+    """检索池噪声口径（2027-01-01）：event 流水与 tool/* dump 不进 doc 召回。
+
+    为什么在 SQL 层做：internal API 原来是「先按旧口径召回、返回前再把噪声项丢掉」
+    ——limit 已被噪声占掉，真实文档被挤出去。实测生产 10 条典型 query：粗筛候选池
+    （cap=300）噪声占 28.3%，结果层占 22.0%，且同一 query 结果条数从 4 到 8 不等
+    （坑位被噪声吃掉）。下沉到粗筛 + 精排后，候选与结果一起收敛。
+    口径与 memory_internal._is_noise_item 一致（kind=event 或 path 以 tool/ 开头）。
+    回滚：MEM_SEARCH_NOISE_FILTER=0/false/no/off 逐字回退旧行为。
+    显式 kind 过滤（调用方点名要看 event/tool）时不加本条件——显式意图优先。
+    """
+    if os.getenv("MEM_SEARCH_NOISE_FILTER", "1").strip().lower() in (
+        "0", "false", "no", "off",
+    ):
+        return ""
+    return " and kind <> 'event' and path not like 'tool/%%'"
+
+
 _POOL_MAX_SIZE = _env_int("MEM_POOL_MAX_SIZE", 16)
 _POOL_TIMEOUT_S = _env_float("MEM_POOL_TIMEOUT", 10.0)
 _POOL_CHECK = os.getenv("MEM_POOL_CHECK", "1").strip().lower() not in ("0", "false", "no", "off")
@@ -782,12 +800,14 @@ def _coarse_candidates(
     与精排 coalesce(snippet,'') ilike 等价（term 非空时）。
     """
     kind_sql = " and kind = %(kind)s" if kind else ""
+    # 噪声口径：显式 kind 过滤时不叠加（点名要看 event/tool 的意图优先）
+    noise_sql = "" if kind else noise_pool_sql()
     coarse_params = {**params, "cand_cap": cand_cap}
     doc_hit = " or ".join(
         f"(title ilike %(p{i})s or body ilike %(p{i})s)" for i in range(n_terms)
     )
     doc_extra = (" and (%(incl_pending)s or path not like '%%/pending/%%')"
-                 " and path not like '%%/rejected/%%'" + sup_filter + kind_sql)
+                 " and path not like '%%/rejected/%%'" + sup_filter + kind_sql + noise_sql)
     conv_hit = " or ".join(
         f"(title ilike %(p{i})s or snippet ilike %(p{i})s)" for i in range(n_terms)
     )
@@ -873,6 +893,7 @@ def _search_doc_candidates(
         state_sql = (" and item_state <> 'rejected'"
                      " and (%(incl_pending)s or item_state <> 'pending')")
         kind_sql = " and kind = %(kind)s" if (kind or "").strip() else ""
+        noise_sql = "" if (kind or "").strip() else noise_pool_sql()
         cur.execute(
             f"""select path from (
                    select path,
@@ -881,7 +902,7 @@ def _search_doc_candidates(
                           updated_at
                    from mem.search_doc
                    where user_id = %(uid)s and terms && %(matched)s::text[]
-                     {state_sql}{kind_sql}
+                     {state_sql}{kind_sql}{noise_sql}
                    order by m desc, updated_at desc
                    limit %(cap)s
                  ) t""",
@@ -1161,6 +1182,8 @@ def _personal_rows(
     score_doc = f"({score_doc}) + similarity(lower(path), lower(%(q)s)) * 1.0"
     # kind 过滤（t-20261202-34da4e）：只在 personal 文档侧生效，空=不过滤（向后兼容）。
     kind_sql = " and kind = %(kind)s" if kind else ""
+    # 噪声口径同粗筛：显式 kind 时不叠加。doc 侧专用（conv 侧没有 kind/path 语义）。
+    noise_sql = "" if kind else noise_pool_sql()
     terms = [str(params.get(f"t{i}", "")) for i in range(n_terms)]
     meta_re = str(params.get("meta_re", "x"))
     meta_pen = float(params.get("meta_pen", 1.0))
@@ -1237,7 +1260,7 @@ def _personal_rows(
                             cands = _presel_cands(
                                 fc, "doc", "path", "body", n_terms, doc_params, cands,
                                 " and (%(incl_pending)s or path not like '%%/pending/%%')"
-                                " and path not like '%%/rejected/%%'" + sup_filter + kind_sql,
+                                " and path not like '%%/rejected/%%'" + sup_filter + kind_sql + noise_sql,
                                 pre_k, doc_len_aware,
                             )
                             doc_params["doc_cands"] = cands
@@ -1249,7 +1272,7 @@ def _personal_rows(
                     _t0 = time.monotonic() if timing is not None else 0.0
                     fc.execute(
                         _fine_sql_builder("doc", "path", "body", n_terms, op,
-                                       weights, True, sup_filter + kind_sql,
+                                       weights, True, sup_filter + kind_sql + noise_sql,
                                        meta_re, meta_pen)
                         if materialized else
                         f"""select path, kind, title, body, updated_at, {score_doc} as score
@@ -1258,7 +1281,7 @@ def _personal_rows(
                               and (%(incl_pending)s or path not like '%%/pending/%%')
                               and path not like '%%/rejected/%%'
                               and path = any(%(doc_cands)s)
-                              {sup_filter}{kind_sql}
+                              {sup_filter}{kind_sql}{noise_sql}
                             order by score desc, updated_at desc limit %(lim)s""",
                         doc_params,
                     )
@@ -1351,7 +1374,7 @@ def _personal_rows(
                 where user_id = %(uid)s and ({match_doc})
                   and (%(incl_pending)s or path not like '%%/pending/%%')
                   and path not like '%%/rejected/%%'
-                  {sup_filter}{kind_sql}
+                  {sup_filter}{kind_sql}{noise_sql}
                 order by score desc, updated_at desc limit %(lim)s""",
             params,
         )
@@ -5434,6 +5457,11 @@ _FAST_SQL_ROWS = (
 )
 
 
+def _fast_rows_sql() -> str:
+    """快车道索引行 SQL：在基础条件上叠加噪声口径（event/tool 不进门控上下文）。"""
+    return _FAST_SQL_ROWS + noise_pool_sql()
+
+
 def _fast_norm(text: str) -> str:
     return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", " ", (text or "").lower()).strip()
 
@@ -5469,7 +5497,7 @@ def _fast_index(user_id: str) -> dict[str, Any]:
                 cur.execute(
                     "select count(*), max(updated_at) from mem.doc "
                     "where user_id=%s and path not like '%%/pending/%%' "
-                    "and path not like '%%/rejected/%%'",
+                    "and path not like '%%/rejected/%%'" + noise_pool_sql(),
                     (user_id,),
                 )
                 cnt, max_at = cur.fetchone()
@@ -5485,7 +5513,7 @@ def _fast_index(user_id: str) -> dict[str, Any]:
         try:
             with _conn(MEM_DSN) as c:
                 with c.cursor() as cur:
-                    cur.execute(_FAST_SQL_ROWS + " and updated_at > %s", (user_id, cache["max_at"]))
+                    cur.execute(_fast_rows_sql() + " and updated_at > %s", (user_id, cache["max_at"]))
                     changed = cur.fetchall()
         except Exception:
             changed = None
@@ -5512,7 +5540,7 @@ def _fast_index(user_id: str) -> dict[str, Any]:
     # ── 全量重建 ──────────────────────────────────────────────
     with _conn(MEM_DSN) as c:
         with c.cursor() as cur:
-            cur.execute(_FAST_SQL_ROWS, (user_id,))
+            cur.execute(_fast_rows_sql(), (user_id,))
             raw = cur.fetchall()
     rows = []
     by_path: dict[str, dict[str, Any]] = {}
@@ -5581,6 +5609,7 @@ def _fast_prefilter_sql(qg: set[str], w: dict[str, float],
     params: list = [user_id]
     params += [w[g] for g in grams] * 2
     params += [thr, cap]
+    noise = noise_pool_sql()
     sql = (
         "select * from ("
         "  select path, kind, title, d400, updated_at, " + num + " as num"
@@ -5593,6 +5622,7 @@ def _fast_prefilter_sql(qg: set[str], w: dict[str, float],
         "        regexp_replace(substr(body, 1, 400), '\\s+', ' ', 'g') as d400, updated_at"
         "      from mem.doc where user_id=%s"
         "        and path not like '%%/pending/%%' and path not like '%%/rejected/%%'"
+        + noise +
         "        and (kind is null or kind not in ('rule','redline'))"
         "        and left(path, 7) <> 'state/' and left(path, 9) <> 'INDEX.md'"
         "    ) b"
