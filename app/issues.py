@@ -268,6 +268,34 @@ def _coverage(query_grams: set[str], text_grams: set[str]) -> float:
     return len(query_grams & text_grams) / len(query_grams)
 
 
+# 2027-01-01（gate p95 三轮：导航打分）线上实测：navigate 稳态 ~104ms，其中 ~96ms
+# 是每请求对全部 763 个事项重算 _nav_text + 2-gram（Pod 内探针：grams_all 95.7ms、
+# cov_loop 89.7ms、命中缓存后 0.8ms）。按 issues.jsonl (mtime_ns, size) 做进程级
+# 缓存「匹配文本 + gram 集」，文件一变即重建；navigate 与 BM25 共用同一份。
+_NAV_CACHE: dict[str, Any] = {"stamp": False, "texts": {}, "grams": {}}
+
+
+def _nav_stamp():
+    try:
+        st = _ISSUES.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _nav_corpus() -> tuple[dict[str, str], dict[str, set[str]]]:
+    """事项匹配语料（标题+主线+摘要前 400 字）与其 2-gram 集，跨请求复用。"""
+    stamp = _nav_stamp()
+    c = _NAV_CACHE
+    if c["stamp"] != stamp:
+        state = load_issues(include_archived=False)
+        texts = {iid: _nav_text(it) for iid, it in state.items()}
+        c["texts"] = texts
+        c["grams"] = {iid: _text_grams(t) for iid, t in texts.items()}
+        c["stamp"] = stamp
+    return c["texts"], c["grams"]
+
+
 def _gram_counts(text: str) -> dict[str, int]:
     """2-gram 词频（BM25 要 TF，set 版本会丢掉词频）。"""
     flat = re.sub(r"[\s,，。;；、/|（）()：:]+", "", (text or "").lower())
@@ -342,14 +370,10 @@ class _BM25:
 
 
 def _bm25_scores(query: str) -> dict[str, float]:
-    """带缓存的事项 BM25 打分（按 issues.jsonl mtime 失效）。"""
-    try:
-        stamp = _ISSUES.stat().st_mtime if _ISSUES.exists() else 0
-    except OSError:
-        stamp = 0
+    """带缓存的事项 BM25 打分（与导航共用语料缓存，按 issues.jsonl mtime 失效）。"""
+    docs, _ = _nav_corpus()
+    stamp = _NAV_CACHE["stamp"]
     if _BM25_CACHE["stamp"] != stamp or _BM25_CACHE["index"] is None:
-        docs = {iid: _nav_text(item)
-                for iid, item in load_issues(include_archived=False).items()}
         _BM25_CACHE["index"] = _BM25(docs)
         _BM25_CACHE["stamp"] = stamp
     try:
@@ -442,6 +466,7 @@ def navigate(query: str, limit: int = 3, include_cards: bool = True) -> dict[str
 
     state = load_issues(include_archived=False)
     folded = folded_links()
+    texts, grams = _nav_corpus()
     ql = q.lower()
     q_grams = _text_grams(q)
     scored: list[dict[str, Any]] = []
@@ -478,7 +503,10 @@ def navigate(query: str, limit: int = 3, include_cards: bool = True) -> dict[str
         th = theme_hits.get(iid) or []
         if th:
             hits = list(dict.fromkeys([*hits, *th]))
-        cov = _coverage(q_grams, _text_grams(_nav_text(item)))
+        gset = grams.get(iid)
+        if gset is None:                      # 缓存与本次 state 快照错位时兜底现算
+            gset = _text_grams(texts.get(iid, ""))
+        cov = _coverage(q_grams, gset)
         bm = bm25.get(iid, 0.0)
         # 活跃度只做加权，绝不单独构成命中：否则每个最近更新过的事项都会「命中」，
         # 导航层退化成「永远返回同一个事项」（2026-11-20 首测踩过，20/20 全是假命中）。
